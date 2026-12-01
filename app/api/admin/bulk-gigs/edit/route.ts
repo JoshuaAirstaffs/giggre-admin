@@ -14,6 +14,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { FieldValue, GeoPoint, Timestamp, type DocumentData } from "firebase-admin/firestore";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
+import { overlayExact, privateLocationRef, updateGigInTransaction, withExactGigs } from "@/lib/gigLocationPrivacy.server";
 import { findHost } from "@/lib/findHost.server";
 import { EXPERIENCE, gigVersion, hasBlockedTerm, resolveLocation, sheetGig, unverifiedLimitError } from "@/lib/bulkGigs.server";
 import type { ResolvedLocation } from "@/lib/bulkGigs";
@@ -242,8 +243,14 @@ async function evaluate(row: EditRow, g: DocumentData, gigId: string, hasWorkers
 
 async function loadGig(gigId: string) {
   const ref = adminDb.collection("open_gigs").doc(gigId);
-  const [snap, workers] = await Promise.all([ref.get(), ref.collection("workers").limit(1).get()]);
-  return { ref, snap, hasWorkers: !workers.empty };
+  const [snap, workers, exact] = await Promise.all([
+    ref.get(),
+    ref.collection("workers").limit(1).get(),
+    privateLocationRef(ref).get(),
+  ]);
+  // Compare against the exact location, not the public ~1 km one.
+  const data = snap.exists ? overlayExact(snap.data()!, exact.exists ? exact.data() : null) : undefined;
+  return { ref, snap, data, hasWorkers: !workers.empty };
 }
 
 function cleanRow(raw: unknown): EditRow | null {
@@ -296,8 +303,8 @@ export async function POST(req: NextRequest) {
         if (seen.has(doc.id)) { hosts.push({ query: q, host, editable: 0, locked: 0 }); continue; }
         seen.add(doc.id);
         const snap = await adminDb.collection("open_gigs").where("hostId", "==", doc.id).get();
-        const mine = (await Promise.all(snap.docs.map(async (d) => {
-          const g = d.data();
+        const exactGigs = await withExactGigs(snap.docs.map((d) => ({ ref: d.ref, data: d.data(), d })));
+        const mine = (await Promise.all(exactGigs.map(async ({ d, data: g }) => {
           if (notEditable(g, false)) return null;
           if (!(await d.ref.collection("workers").limit(1).get()).empty) return null;
           const gig: EditableGig = sheetGig(d.id, g, host);
@@ -313,13 +320,13 @@ export async function POST(req: NextRequest) {
     if (action === "check" || action === "save") {
       const row = cleanRow(body?.row);
       if (!row) return NextResponse.json({ error: "Missing or invalid Gig ID." }, { status: 400 });
-      const { ref, snap, hasWorkers } = await loadGig(row.gigId);
+      const { ref, snap, data, hasWorkers } = await loadGig(row.gigId);
       if (!snap.exists) {
         const check: EditCheck = { gigId: row.gigId, title: row.title, hostName: "", errors: ["Gig not found. It may have been deleted."], changes: [] };
         return NextResponse.json({ ok: true, check });
       }
       const given = action === "save" ? (body?.resolved as ResolvedLocation | null | undefined) : undefined;
-      const { check, update } = await evaluate(row, snap.data()!, row.gigId, hasWorkers, tz, given, action === "save");
+      const { check, update } = await evaluate(row, data!, row.gigId, hasWorkers, tz, given, action === "save");
       if (action === "check" || check.errors.length > 0 || check.changes.length === 0) {
         return NextResponse.json({ ok: true, check });
       }
@@ -336,7 +343,7 @@ export async function POST(req: NextRequest) {
           const blocked = notEditable(g, !workers.empty);
           if (blocked) throw new Error(blocked);
           if (versionOf(g) !== row.version) throw new Error("This gig was changed a moment ago. Download a fresh copy and edit that.");
-          tx.update(ref, {
+          updateGigInTransaction(tx, ref, String(g.hostId ?? ""), {
             ...update,
             editedAt,
             bulkEdit: { adminId: auth.uid, adminName: auth.name, at: FieldValue.serverTimestamp() },

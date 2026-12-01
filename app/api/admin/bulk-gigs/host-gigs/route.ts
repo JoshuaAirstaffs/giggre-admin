@@ -11,6 +11,7 @@
 // untouched), so a worker applying meanwhile keeps the gig.
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
+import { withExactGigs } from "@/lib/gigLocationPrivacy.server";
 import type { DocumentData, Timestamp } from "firebase-admin/firestore";
 import { findHost } from "@/lib/findHost.server";
 import { sheetGig } from "@/lib/bulkGigs.server";
@@ -85,8 +86,9 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 /** A found host's deletable / editable gigs (nobody applied, nobody hired). */
 async function hostGigs(host: { id: string; name: string; email: string }): Promise<{ gigs: HostGig[]; inUse: number }> {
   const snap = await adminDb.collection("open_gigs").where("hostId", "==", host.id).get();
-  const checked = await Promise.all(snap.docs.map(async (d) => {
-    const g = d.data();
+  // Exact location for the sheet (the gig doc only has the ~1 km one).
+  const exactGigs = await withExactGigs(snap.docs.map((d) => ({ ref: d.ref, data: d.data(), d })));
+  const checked = await Promise.all(exactGigs.map(async ({ d, data: g }) => {
     if (blockedReason(g, false)) return null;
     const hasWorkers = !(await d.ref.collection("workers").limit(1).get()).empty;
     if (hasWorkers) return null;

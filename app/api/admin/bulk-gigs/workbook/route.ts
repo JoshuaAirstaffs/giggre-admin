@@ -16,6 +16,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { DocumentData, GeoPoint } from "firebase-admin/firestore";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
+import { withExactGigs } from "@/lib/gigLocationPrivacy.server";
 import { findHost } from "@/lib/findHost.server";
 import { deleteBlockedReason, editBlockedReason, gigVersion } from "@/lib/bulkGigs.server";
 import type {
@@ -110,8 +111,9 @@ async function loadGigs(ids: string[]) {
   const gigs = new Map<string, DocumentData>();
   for (let i = 0; i < unique.length; i += 100) {
     const refs = unique.slice(i, i + 100).map((id) => adminDb.collection("open_gigs").doc(id));
-    const snaps = await adminDb.getAll(...refs);
-    for (const s of snaps) if (s.exists) gigs.set(s.id, s.data()!);
+    const snaps = (await adminDb.getAll(...refs)).filter((s) => s.exists);
+    // Exact location, not the public ~1 km one (lib/gigLocationPrivacy.server.ts).
+    for (const g of await withExactGigs(snaps.map((s) => ({ ref: s.ref, data: s.data()!, id: s.id })))) gigs.set(g.id, g.data);
   }
   return gigs;
 }
@@ -204,7 +206,8 @@ export async function POST(req: NextRequest) {
       if (!h) continue;
       if (!hostGigs.has(h.id)) {
         hostGigs.set(h.id, adminDb.collection("open_gigs").where("hostId", "==", h.id).where("status", "==", "open").get()
-          .then((s) => s.docs.map((d) => ({ id: d.id, g: d.data() }))).catch(() => []));
+          .then((s) => withExactGigs(s.docs.map((d) => ({ ref: d.ref, data: d.data(), id: d.id }))))
+          .then((list) => list.map(({ id, data }) => ({ id, g: data }))).catch(() => []));
       }
       const when = r.scheduledAt && r.scheduledAt !== "invalid" ? Math.floor(new Date(r.scheduledAt).getTime() / 60000) : null;
       const hit = (await hostGigs.get(h.id)!).find(({ g }) => {
