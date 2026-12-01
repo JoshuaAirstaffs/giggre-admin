@@ -30,7 +30,18 @@ export interface HostGig extends SheetGig {
   createdAt: number | null;
   /** Posted from Bulk Open Gigs. */
   bulk: boolean;
+  /** Country of the gig's location (ISO 2-letter), when known. */
+  countryCode?: string;
+  /** Province (PH) / state (US) of the gig's location, when known (place.state). */
+  area?: string;
 }
+
+/** A gig's province / state key, "PH|Cebu" ("" when its location has no area). */
+const areaKey = (g: DocumentData) => {
+  const cc = typeof g.place?.countryCode === "string" ? g.place.countryCode.toUpperCase() : "";
+  const st = typeof g.place?.state === "string" ? g.place.state.trim() : "";
+  return cc && st ? `${cc}|${st}` : "";
+};
 
 export interface HostLookup {
   /** What the admin typed. */
@@ -90,7 +101,9 @@ async function hostGigs(host: { id: string; name: string; email: string }): Prom
     if (blockedReason(g, false)) return null;
     const hasWorkers = !(await d.ref.collection("workers").limit(1).get()).empty;
     if (hasWorkers) return null;
-    const gig: HostGig = { ...sheetGig(d.id, g, host), createdAt: millis(g.createdAt), bulk: !!g.bulkUpload };
+    const country = typeof g.place?.countryCode === "string" ? g.place.countryCode.toUpperCase() : "";
+    const state = typeof g.place?.state === "string" ? g.place.state.trim() : "";
+    const gig: HostGig = { ...sheetGig(d.id, g, host), createdAt: millis(g.createdAt), bulk: !!g.bulkUpload, ...(country ? { countryCode: country } : {}), ...(state ? { area: state } : {}) };
     return gig;
   }));
   const gigs = checked.filter((g): g is HostGig => g !== null);
@@ -104,6 +117,8 @@ export interface OpenGigHost {
   email: string;
   /** Posted time (ms) of each open gig nobody applied to yet; for counts and the date filter. */
   posted: number[];
+  /** Province / state key of each of those gigs (same order as `posted`; see areaKey). */
+  areas: string[];
 }
 
 export async function POST(req: NextRequest) {
@@ -154,13 +169,15 @@ export async function POST(req: NextRequest) {
       // (The workers sub-collection isn't read here, so a count can include a
       // gig with a hired worker; the download leaves those out.)
       const snap = await adminDb.collection("open_gigs").where("status", "==", "open")
-        .select("hostId", "status", "createdAt", "applicants", "filledSlotCount", "assignedWorkerId", "workerId", "slotsClosed").get();
+        .select("hostId", "status", "createdAt", "applicants", "filledSlotCount", "assignedWorkerId", "workerId", "slotsClosed", "place").get();
       const posted = new Map<string, number[]>();
+      const areas = new Map<string, string[]>();
       for (const d of snap.docs) {
         const g = d.data();
         const hostId = typeof g.hostId === "string" ? g.hostId : "";
         if (!hostId || blockedReason(g, false) || g.slotsClosed === true || g.assignedWorkerId || g.workerId) continue;
         posted.set(hostId, [...(posted.get(hostId) ?? []), millis(g.createdAt) ?? 0]);
+        areas.set(hostId, [...(areas.get(hostId) ?? []), areaKey(g)]);
       }
       const ids = [...posted.keys()];
       const hosts: OpenGigHost[] = [];
@@ -169,7 +186,7 @@ export async function POST(req: NextRequest) {
         for (const u of users) {
           if (!u.exists) continue;
           const h = u.data() ?? {};
-          hosts.push({ id: u.id, name: String(h.name ?? ""), email: String(h.email ?? ""), posted: posted.get(u.id) ?? [] });
+          hosts.push({ id: u.id, name: String(h.name ?? ""), email: String(h.email ?? ""), posted: posted.get(u.id) ?? [], areas: areas.get(u.id) ?? [] });
         }
       }
       hosts.sort((a, b) => b.posted.length - a.posted.length);

@@ -26,6 +26,7 @@ import {
 } from "@/lib/gigWorkbook";
 import { patchCells, saveBlob, updatedName, type CellEdit } from "@/lib/xlsxPatch";
 import type { HostGigsResult, OpenGigHost } from "@/app/api/admin/bulk-gigs/host-gigs/route";
+import { REGION_ORDER, regionKeyOf } from "@/lib/regions";
 import { HOST_BATCH, LatLngForm, MAX_HOSTS, callRow, hostKey, money, type Suggestion } from "./bulkUi";
 
 type NewStatus =
@@ -130,6 +131,10 @@ export default function GigWorkbook() {
   /** Posted-date filter for the download (YYYY-MM-DD, local time; "" = no limit). */
   const [postedFrom, setPostedFrom] = useState("");
   const [postedTo, setPostedTo] = useState("");
+  /** Province / state filter for the list and the download ("PH|Cebu"; "" = everywhere). */
+  const [area, setArea] = useState("");
+  /** Region filter ("PH|Central Visayas"; "" = all regions). */
+  const [region, setRegion] = useState("");
 
   // Step 2: upload
   const fileRef = useRef<HTMLInputElement>(null);
@@ -166,7 +171,12 @@ export default function GigWorkbook() {
   const fromMs = postedFrom ? dayStart(postedFrom) : -Infinity;
   const toMs = postedTo ? dayStart(postedTo) + 86_400_000 : Infinity;
   /** The found gigs posted within the chosen dates (gigs without a posted date only when there's no filter). */
-  const shown = (found?.gigs ?? []).filter((g) => (g.createdAt == null ? !filtering : g.createdAt >= fromMs && g.createdAt < toMs));
+  const inRegion = (key: string) => !region || regionKeyOf(key) === region;
+  const inArea = (key: string) => inRegion(key) && (!area || key === area);
+  const gigArea = (g: { countryCode?: string; area?: string }) => (g.countryCode && g.area ? `${g.countryCode}|${g.area}` : "");
+  const shown = (found?.gigs ?? []).filter((g) => (g.createdAt == null ? !filtering : g.createdAt >= fromMs && g.createdAt < toMs) && inArea(gigArea(g)));
+  /** Dates or an area chosen. */
+  const narrowed = filtering || !!area || !!region;
   const inRange = (ms: number) => (filtering ? ms > 0 && ms >= fromMs && ms < toMs : true);
 
   const loadHostList = async () => {
@@ -185,7 +195,7 @@ export default function GigWorkbook() {
   /** The list rows: matching the search, with their gig count in the date range (hosts with none are hidden). */
   const listRows = (hostList ?? [])
     .map((h) => {
-      const dates = h.posted.filter(inRange);
+      const dates = h.posted.filter((ms, i) => inRange(ms) && inArea(h.areas?.[i] ?? ""));
       return { ...h, count: dates.length, last: dates.length ? Math.max(...dates) : 0 };
     })
     .filter((h) => h.count > 0)
@@ -196,6 +206,27 @@ export default function GigWorkbook() {
     .sort((a, b) => listSort === "gigs" ? b.count - a.count || b.last - a.last
       : listSort === "recent" ? b.last - a.last
       : (a.name || a.email).localeCompare(b.name || b.email));
+  /** Area keys of every open gig in the posted dates (from the host list, else the found gigs). */
+  const allAreaKeys: string[] = hostList
+    ? hostList.flatMap((h) => (h.areas ?? []).filter((_, i) => inRange(h.posted[i])))
+    : (found?.gigs ?? []).map(gigArea);
+  const tallyOf = (keys: string[], keep: string) => {
+    const tally = new Map<string, number>();
+    for (const k of keys) if (k) tally.set(k, (tally.get(k) ?? 0) + 1);
+    if (keep && !tally.has(keep)) tally.set(keep, 0);
+    return tally;
+  };
+  /** Regions with open gigs: Philippines first, then US, each in their usual order. */
+  const regionOptions = [...tallyOf(allAreaKeys.map(regionKeyOf), region)].sort((a, b) => {
+    const [ca, ra] = a[0].split("|"), [cb, rb] = b[0].split("|");
+    return ca !== cb ? (ca === "PH" ? -1 : cb === "PH" ? 1 : ca.localeCompare(cb)) : (REGION_ORDER[ca] ?? []).indexOf(ra) - (REGION_ORDER[cb] ?? []).indexOf(rb);
+  });
+  /** Provinces / states with open gigs (in the chosen region), most gigs first. */
+  const areaOptions = [...tallyOf(allAreaKeys.filter(inRegion), area)].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  /** The chosen place's name for messages (province / state, else region). */
+  const placeName = () => (area || region ? areaLabel(area || region).split(",")[0] : "");
+  const areaLabel = (k: string) => { const [cc, st] = k.split("|"); return `${st}, ${cc === "PH" ? "Philippines" : cc === "US" ? "USA" : cc}`; };
+
   const allPicked = listRows.length > 0 && listRows.every((h) => picked.has(h.id));
   const togglePick = (id: string) => setPicked((cur) => {
     const next = new Set(cur);
@@ -650,6 +681,17 @@ export default function GigWorkbook() {
               <span>to</span>
               <input type="date" aria-label="Posted to" value={postedTo} min={postedFrom || undefined} onChange={(e) => setPostedTo(e.target.value)} />
             </span>
+            <span className="lbl" style={{ marginLeft: 12 }}>Region</span>
+            <select className="wb-sort" aria-label="Region" value={region}
+              onChange={(e) => { const r = e.target.value; setRegion(r); if (r && area && regionKeyOf(area) !== r) setArea(""); }}>
+              <option value="">All regions</option>
+              {regionOptions.map(([k, n]) => <option key={k} value={k}>{areaLabel(k)} ({plural(n, "gig")})</option>)}
+            </select>
+            <span className="lbl" style={{ marginLeft: 12 }}>Province / State</span>
+            <select className="wb-sort" aria-label="Province or state" value={area} onChange={(e) => setArea(e.target.value)}>
+              <option value="">{region ? `All in ${areaLabel(region).split(",")[0]}` : "Everywhere"}</option>
+              {areaOptions.map(([k, n]) => <option key={k} value={k}>{areaLabel(k)} ({plural(n, "gig")})</option>)}
+            </select>
           </div>
         )}
         {!hostList ? (
@@ -674,7 +716,7 @@ export default function GigWorkbook() {
               <button type="button" className="dh-link" onClick={loadHostList} disabled={loadingList}>{loadingList ? "Refreshing…" : "Refresh"}</button>
             </div>
             <div className="wb-hosts">
-              {listRows.length === 0 && <div className="wb-note" style={{ padding: 12 }}>{filtering ? "No host posted gigs in these dates." : "No hosts match."}</div>}
+              {listRows.length === 0 && <div className="wb-note" style={{ padding: 12 }}>{area || region ? `No host has open gigs in ${placeName()}${filtering ? " in these dates" : ""}.` : filtering ? "No host posted gigs in these dates." : "No hosts match."}</div>}
               {listRows.map((h) => (
                 <label key={h.id} className={`wb-host${picked.has(h.id) ? " on" : ""}`}>
                   <input type="checkbox" checked={picked.has(h.id)} onChange={() => togglePick(h.id)} />
@@ -694,7 +736,7 @@ export default function GigWorkbook() {
         <div className="wb-actions">
           {found && foundHosts.length > 0 && (
             <Button variant="primary" size="sm" icon={Download} loading={!!downloading} disabled={!!downloading || shown.length === 0} onClick={() => download(true)}>
-              {downloading || (shown.length ? `Download ${plural(shown.length, "gig")}` : filtering ? "No gigs posted in these dates" : "No open gigs to download")}
+              {downloading || (shown.length ? `Download ${plural(shown.length, "gig")}${placeName() ? ` in ${placeName()}` : ""}` : placeName() ? `No gigs in ${placeName()}` : filtering ? "No gigs posted in these dates" : "No open gigs to download")}
             </Button>
           )}
           <Button variant="secondary" size="sm" icon={Download} disabled={!!downloading || skills === null} onClick={() => download(false)}>
@@ -702,7 +744,7 @@ export default function GigWorkbook() {
           </Button>
           {found && foundHosts.length > 0 && (
             <span className="wb-note">
-              {filtering ? `${shown.length} of ${plural(found.gigs.length, "gig")}` : plural(found.gigs.length, "gig")} from {plural(foundHosts.length, "host")}
+              {narrowed ? `${shown.length} of ${plural(found.gigs.length, "gig")}` : plural(found.gigs.length, "gig")} from {plural(foundHosts.length, "host")}
               {inUse > 0 && <> · {plural(inUse, "gig")} with applicants or workers left out</>}
             </span>
           )}
