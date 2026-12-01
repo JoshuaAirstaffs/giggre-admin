@@ -92,7 +92,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: "Communication",
     items: [
-      { href: "/announcements", icon: MegaphoneIcon, label: "Announcements", module: "announcements" },
+      { href: "/announcements", icon: MegaphoneIcon, label: "Notifications", module: "announcements" },
       { href: "/promotions",    icon: TicketPercent, label: "Promotions",    module: "promotions" },
       { href: "/support",       icon: Headphones,    label: "Support",       module: "reports" },
     ],

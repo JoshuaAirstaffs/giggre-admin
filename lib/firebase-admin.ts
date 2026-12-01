@@ -1,3 +1,4 @@
+import { getMessaging } from "firebase-admin/messaging";
 import { initializeApp, getApps, cert } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
@@ -51,3 +52,4 @@ function unavailable<T extends object>(): T {
 export const adminAuth = adminApp ? getAuth(adminApp) : unavailable<ReturnType<typeof getAuth>>();
 export const adminDb = adminApp ? getFirestore(adminApp) : unavailable<ReturnType<typeof getFirestore>>();
 export const adminStorage = adminApp ? getStorage(adminApp) : unavailable<ReturnType<typeof getStorage>>();
+export const adminMessaging = adminApp ? getMessaging(adminApp) : unavailable<ReturnType<typeof getMessaging>>();
