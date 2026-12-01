@@ -38,7 +38,7 @@ export const ALL_MODULES: ModuleMeta[] = [
   { key: "bulk-gigs",          label: "Bulk Open Gigs",          href: "/bulk-gigs" },
   { key: "live-map",           label: "Live Map",                href: "/live-map" },
   { key: "admins",             label: "Admin Management",        href: "/admins",        superAdminOnly: true },
-  { key: "announcements",      label: "Announcements",           href: "/announcements" },
+  { key: "announcements",      label: "Notifications",           href: "/announcements" },
   { key: "reports",            label: "Support",                 href: "/support" },
   { key: "user-reports",       label: "User Reports",            href: "/user-reports" },
   { key: "settings",           label: "Settings",                href: "/settings" },
