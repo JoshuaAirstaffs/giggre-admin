@@ -12,6 +12,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
+import { createGigWithPrivateLocation } from "@/lib/gigLocationPrivacy.server";
 import { GeoPoint, Timestamp } from "firebase-admin/firestore";
 import type { BulkGigRow, BulkGigPreview, ResolvedLocation } from "@/lib/bulkGigs";
 import { findHost } from "@/lib/findHost.server";
@@ -173,7 +174,9 @@ export async function POST(req: NextRequest) {
 
     // Same shape as OpenGigModel.toMap() + the extras post_open_gig_screen adds.
     const createdAt = Timestamp.now();
-    const ref = await adminDb.collection("open_gigs").add({
+    // Public doc gets a ~1 km location; the exact one goes to its private
+    // record (lib/gigLocationPrivacy.server.ts).
+    const ref = await createGigWithPrivateLocation("open_gigs", {
       hostId: host.id,
       hostName: preview.hostName,
       title: row.title,
