@@ -7,6 +7,7 @@ import {
   Users,
   Shield,
   Settings,
+  Download,
   LogOut,
   ChevronLeft,
   ChevronRight,
@@ -109,6 +110,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/admins",   icon: Shield,   label: "Admins",   module: "admins" },
       { href: "/settings", icon: Settings, label: "Settings", module: "settings" },
+      { href: "/app-update", icon: Download, label: "App Update", module: "app-update" },
     ],
   },
 ];

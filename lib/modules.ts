@@ -20,7 +20,8 @@ export type ModuleKey =
   | "referrals"
   | "gig-points"
   | "wallet"
-  | "promotions";
+  | "promotions"
+  | "app-update";
 
 export interface ModuleMeta {
   key: ModuleKey;
@@ -53,6 +54,7 @@ export const ALL_MODULES: ModuleMeta[] = [
   { key: "gig-points",         label: "Gig Points",              href: "/gig-points" },
   { key: "wallet",             label: "Gig Wallet",              href: "/wallet" },
   { key: "promotions",         label: "Promotions",              href: "/promotions" },
+  { key: "app-update",         label: "App Update",              href: "/app-update",    superAdminOnly: true },
 ];
 
 /** Modules regular admins can be granted access to (super_admin always has all) */
