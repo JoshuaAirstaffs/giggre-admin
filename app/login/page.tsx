@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { signInWithEmailAndPassword, signInWithPopup } from "firebase/auth";
 import { auth, googleProvider } from "@/lib/firebase";
@@ -8,6 +8,15 @@ import { useAuth } from "@/context/AuthContext";
 import Image from "next/image";
 import ThemeToggle from "@/components/ui/ThemeToggle";
 import { markFreshLogin, clearFreshLogin } from "@/components/ui/WelcomeSummary";
+import GigNetwork from "./GigNetwork";
+
+
+const Spinner = () => (
+  <svg className="spin" width="16" height="16" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" opacity="0.25" />
+    <path fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" opacity="0.75" />
+  </svg>
+);
 
 export default function LoginPage() {
   const router = useRouter();
@@ -23,10 +32,15 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [capsLock, setCapsLock] = useState(false);
   const [error, setError] = useState("");
+  const [shake, setShake] = useState(0);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [pending, setPending] = useState<number | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  /** Gigs "booked" by hovering the background (just for fun). */
+  const [score, setScore] = useState(0);
 
   // Total requests waiting for review (no details — this is before sign-in)
   useEffect(() => {
@@ -35,6 +49,8 @@ export default function LoginPage() {
       .then((d) => setPending(typeof d?.pending === "number" ? d.pending : null))
       .catch(() => {});
   }, []);
+
+  const fail = (msg: string) => { setError(msg); setShake((n) => n + 1); };
 
   // ── Email/password login ───────────────────────────────────────────────────
   const handleLogin = async (e: React.FormEvent) => {
@@ -56,7 +72,7 @@ export default function LoginPage() {
         case "auth/invalid-email":      msg = "Please enter a valid email address."; break;
         default: msg = err.message || msg;
       }
-      setError(msg);
+      fail(msg);
     } finally {
       setLoading(false);
     }
@@ -73,9 +89,9 @@ export default function LoginPage() {
       clearFreshLogin();
       if (err.code === "auth/popup-closed-by-user") return;
       if (err.code === "auth/popup-blocked") {
-        setError("Popup was blocked. Please allow popups for this site.");
+        fail("Popup was blocked. Please allow popups for this site.");
       } else {
-        setError("Sign-in failed. Your account may not be authorized.");
+        fail("Sign-in failed. Your account may not be authorized.");
       }
     } finally {
       setGoogleLoading(false);
@@ -83,420 +99,200 @@ export default function LoginPage() {
   };
 
   const isAnyLoading = loading || googleLoading;
+  const shownError = error || signInProblem;
 
-  // ── Static data ───────────────────────────────────────────────────────────
-  const features = [
-    { label: "Manage Users & Workers", icon: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0" /></svg> },
-    { label: "Monitor Live Gigs",       icon: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg> },
-    { label: "Live Worker Map",         icon: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" /></svg> },
-    { label: "Reports & Analytics",     icon: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg> },
-  ];
-
-  const mobilePills = [
-    { label: "Users",    icon: <svg width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0" /></svg> },
-    { label: "Gigs",     icon: <svg width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2" /><path strokeLinecap="round" strokeLinejoin="round" d="M16 7V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v2" /></svg> },
-    { label: "Live Map", icon: <svg width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4" /></svg> },
-    { label: "Support",  icon: <svg width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M18.364 5.636l-3.536 3.536m0 5.656l3.536 3.536M9.172 9.172L5.636 5.636m3.536 9.192l-3.536 3.536M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-5 0a4 4 0 11-8 0 4 4 0 018 0z" /></svg> },
-  ];
+  // The card's border lights up where the cursor is.
+  const onCardMove = (e: React.PointerEvent) => {
+    const el = cardRef.current;
+    if (!el) return;
+    const b = el.getBoundingClientRect();
+    el.style.setProperty("--mx", `${e.clientX - b.left}px`);
+    el.style.setProperty("--my", `${e.clientY - b.top}px`);
+  };
+  const onKey = (e: React.KeyboardEvent) => setCapsLock(e.getModifierState?.("CapsLock") ?? false);
 
   return (
     <>
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@400;500;600&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@400;500;600;700&display=swap');
 
-        .page {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          height: 100vh;
-          width: 100vw;
-          overflow: hidden;
-        }
+        /* One full page: the live network fills the background, content floats on top. */
+        .lg { position: relative; min-height: 100vh; width: 100%; overflow: hidden; font-family: 'DM Sans', sans-serif;
+          background:
+            radial-gradient(1100px 700px at 10% 0%, var(--blue-dim), transparent 60%),
+            radial-gradient(900px 600px at 95% 100%, var(--orange-dim), transparent 60%),
+            var(--bg-base); }
+        .lg-bg { position: fixed; inset: 0; z-index: 0; }
+        /* Soft spotlight behind the form so it reads over the network */
+        .lg-bg::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+          background: radial-gradient(520px 480px at 50% 55%, color-mix(in srgb, var(--bg-base) 80%, transparent), transparent 75%); }
 
-        /* ── LEFT PANEL ── */
-        .left {
-          background: var(--bg-left);
-          display: flex;
-          flex-direction: column;
-          justify-content: center;
-          align-items: center;
-          padding: 64px 48px;
-          position: relative;
-          overflow: hidden;
-          border-right: 1px solid var(--border);
-        }
-        .left::before {
-          content: '';
-          position: absolute;
-          inset: 0;
-          background-image: radial-gradient(circle, rgba(255,255,255,0.035) 1px, transparent 1px);
-          background-size: 28px 28px;
-          pointer-events: none;
-        }
-        .left::after {
-          content: '';
-          position: absolute;
-          top: -100px; left: -100px;
-          width: 420px; height: 420px;
-          background: radial-gradient(circle, rgba(59,130,246,0.12) 0%, transparent 70%);
-          pointer-events: none;
-        }
-        .left-glow-br {
-          position: absolute;
-          bottom: -60px; right: -60px;
-          width: 280px; height: 280px;
-          background: radial-gradient(circle, rgba(249,115,22,0.08) 0%, transparent 70%);
-          pointer-events: none;
-        }
-        .branding {
-          position: relative;
-          z-index: 1;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          gap: 40px;
-          text-align: center;
-          max-width: 380px;
-          width: 100%;
-        }
-        .logo-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
-        .logo-img {
-          width: 180px; height: auto;
-          filter: drop-shadow(0 4px 24px rgba(59,130,246,0.25));
-          animation: floatLogo 4s ease-in-out infinite;
-        }
-        @keyframes floatLogo {
-          0%, 100% { transform: translateY(0); }
-          50%       { transform: translateY(-6px); }
-        }
-        .console-badge {
-          display: flex; align-items: center; gap: 8px;
-          background: rgba(59,130,246,0.1);
-          border: 1px solid rgba(59,130,246,0.25);
-          border-radius: 999px;
-          padding: 4px 14px;
-          font-family: 'Space Mono', monospace;
-          font-size: 11px; letter-spacing: 2px; text-transform: uppercase;
-          color: var(--blue);
-        }
-        .badge-dot {
-          width: 6px; height: 6px;
-          background: var(--blue); border-radius: 50%;
-          animation: pulse 2s ease-in-out infinite;
-        }
-        @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
-        .features { display: flex; flex-direction: column; gap: 14px; width: 100%; }
-        .feature {
-          display: flex; align-items: center; gap: 14px;
-          background: rgba(255,255,255,0.03);
-          border: 1px solid var(--border);
-          border-radius: var(--radius-sm);
-          padding: 12px 16px;
-          font-size: 14px; font-weight: 500;
-          color: var(--text-secondary);
-          transition: border-color 0.2s, background 0.2s, color 0.2s;
-        }
-        .feature:hover {
-          border-color: rgba(59,130,246,0.3);
-          background: rgba(59,130,246,0.04);
-          color: var(--text-primary);
-        }
-        .feature-icon {
-          width: 32px; height: 32px;
-          background: rgba(59,130,246,0.12);
-          border-radius: 8px;
-          display: flex; align-items: center; justify-content: center;
-          flex-shrink: 0; color: var(--blue);
-        }
+        .lg-top { position: fixed; top: 24px; left: 28px; z-index: 2; display: flex; align-items: center; gap: 12px; }
+        .lg-logo { width: 120px; height: auto; filter: drop-shadow(0 4px 18px rgba(59,130,246,0.25)); }
+        .lg-badge { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px;
+          font-family: 'Space Mono', monospace; font-size: 10.5px; letter-spacing: 2px; text-transform: uppercase;
+          color: var(--blue); background: color-mix(in srgb, var(--bg-surface) 70%, transparent); backdrop-filter: blur(6px);
+          border: 1px solid color-mix(in srgb, var(--blue) 30%, transparent); }
+        .lg-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 0 var(--green); animation: lg-ping 2s infinite; flex-shrink: 0; }
+        @keyframes lg-ping { 70% { box-shadow: 0 0 0 6px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
 
-        /* ── RIGHT PANEL ── */
-        .right {
-          background: var(--bg-base);
-          display: flex;
-          flex-direction: column;
-          justify-content: center;
-          align-items: center;
-          padding: 64px 48px;
-          position: relative;
-        }
-        .right::before {
-          content: '';
-          position: absolute;
-          bottom: -80px; right: -80px;
-          width: 380px; height: 380px;
-          background: radial-gradient(circle, rgba(249,115,22,0.06) 0%, transparent 70%);
-          pointer-events: none;
-        }
-        .form-wrap {
-          position: relative; z-index: 1;
-          width: 100%; max-width: 400px;
-        }
-        .form-head { margin-bottom: 32px; }
-        .form-head h2 {
-          font-family: 'Space Mono', monospace;
-          font-size: 28px; font-weight: 700; letter-spacing: -0.5px;
-          color: var(--text-primary); margin-bottom: 6px;
-        }
-        .form-head p { font-size: 14px; color: var(--text-secondary); }
-        .pending-banner {
-          display: flex; align-items: center; gap: 10px;
-          margin: -16px 0 20px; padding: 11px 14px;
-          font-size: 13px; color: var(--text-primary);
-          background: var(--blue-dim); border: 1px solid var(--blue); border-radius: var(--radius-sm);
-          animation: pending-in 0.3s ease-out;
-        }
-        .pending-banner strong { color: var(--blue); }
-        .pending-dot {
-          width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--blue);
-          box-shadow: 0 0 0 0 rgba(59,130,246,0.6); animation: pending-pulse 1.8s infinite;
-        }
-        @keyframes pending-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
-        @keyframes pending-pulse { 70% { box-shadow: 0 0 0 7px rgba(59,130,246,0); } 100% { box-shadow: 0 0 0 0 rgba(59,130,246,0); } }
-        .card {
-          background: var(--bg-base);
-          border: 1px solid var(--border);
-          border-radius: var(--radius-xl);
-          padding: 36px;
-          box-shadow: 0 24px 64px rgba(0,0,0,0.5);
-        }
-        .form-fields { display: flex; flex-direction: column; gap: 20px; }
+        /* Score for the hover game (top right) */
+        .lg-score { position: fixed; top: 24px; right: 24px; z-index: 2; display: inline-flex; align-items: center; gap: 7px;
+          padding: 7px 14px; border-radius: 999px; font-size: 13px; color: var(--text-secondary);
+          background: color-mix(in srgb, var(--bg-surface) 80%, transparent); backdrop-filter: blur(8px);
+          border: 1px solid color-mix(in srgb, var(--green) 40%, transparent); box-shadow: 0 8px 24px -12px var(--green);
+          animation: lg-bump .45s cubic-bezier(.3,1.6,.5,1) both; }
+        .lg-score b { color: var(--green); font-size: 15px; font-variant-numeric: tabular-nums; }
+        .lg-score.big { border-color: #FACC15; box-shadow: 0 8px 30px -8px #FACC15; }
+        .lg-score.big b { color: #EAB308; }
+        .lg-score-tag { margin-left: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #422006; background: #FACC15; }
+        @keyframes lg-bump { 0% { transform: scale(.7); opacity: 0; } 60% { transform: scale(1.12); opacity: 1; } 100% { transform: scale(1); } }
 
-        /* ── Google button ── */
-        .google-btn {
-          width: 100%;
-          padding: 11px;
-          background: var(--bg-elevated);
-          color: var(--text-primary);
-          border: 1px solid var(--border);
-          border-radius: var(--radius-sm);
-          font-size: 14px; font-weight: 600; font-family: 'DM Sans', sans-serif;
-          cursor: pointer;
-          display: flex; align-items: center; justify-content: center; gap: 10px;
-          transition: background 0.2s, border-color 0.2s, transform 0.15s, box-shadow 0.2s;
-          letter-spacing: 0.2px;
-        }
-        .google-btn:hover:not(:disabled) {
-          background: var(--bg-hover);
-          border-color: rgba(59,130,246,0.4);
-          transform: translateY(-1px);
-          box-shadow: 0 4px 16px rgba(0,0,0,0.2);
-        }
-        .google-btn:active:not(:disabled) { transform: translateY(0); }
-        .google-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .lg-center { position: relative; z-index: 1; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+          padding: 96px 20px 56px; pointer-events: none; }
+        .lg-center > * { pointer-events: auto; }
 
-        /* ── Divider ── */
-        .divider {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          color: var(--text-muted);
-          font-size: 12px;
-          font-weight: 500;
-        }
-        .divider::before,
-        .divider::after {
-          content: '';
-          flex: 1;
-          height: 1px;
-          background: var(--border);
-        }
 
-        /* ── Form fields ── */
-        .err-box {
-          background: var(--red-dim);
-          border: 1px solid rgba(239,68,68,0.25);
-          border-radius: var(--radius-sm);
-          padding: 12px 14px;
-          display: flex; gap: 10px; align-items: flex-start;
-          color: #FCA5A5; font-size: 13px;
-        }
-        .err-box svg { flex-shrink: 0; margin-top: 1px; }
-        .field-label {
-          display: block; font-size: 11px; font-weight: 600;
-          letter-spacing: 0.8px; text-transform: uppercase;
-          color: var(--text-secondary); margin-bottom: 8px;
-        }
-        .input-wrap { position: relative; }
-        .input-icon {
-          position: absolute; left: 14px; top: 50%; transform: translateY(-50%);
-          color: var(--text-muted); display: flex; pointer-events: none;
-        }
-        .field-input {
-          width: 100%; background: var(--bg-elevated);
-          border: 1px solid var(--border); border-radius: var(--radius-sm);
-          padding: 12px 42px; color: var(--text-primary);
-          font-size: 14px; font-family: 'DM Sans', sans-serif;
-          outline: none; transition: border-color 0.2s, box-shadow 0.2s;
-        }
-        .field-input::placeholder { color: var(--text-muted); }
-        .field-input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(59,130,246,0.15); }
-        .field-input:disabled { opacity: 0.5; cursor: not-allowed; }
-        .toggle-pw {
-          position: absolute; right: 14px; top: 50%; transform: translateY(-50%);
-          color: var(--text-muted); display: flex; cursor: pointer;
-          background: none; border: none; padding: 2px; transition: color 0.2s;
-        }
-        .toggle-pw:hover { color: var(--text-secondary); }
-        .forgot-row { text-align: right; margin-top: -8px; }
-        .forgot-row a { font-size: 12px; font-weight: 500; color: var(--blue); text-decoration: none; }
-        .forgot-row a:hover { opacity: 0.8; }
-        .submit-btn {
-          width: 100%; padding: 13px;
-          background: var(--blue); color: #fff;
-          border: none; border-radius: var(--radius-sm);
-          font-size: 14px; font-weight: 600; font-family: 'DM Sans', sans-serif;
-          cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;
-          transition: background 0.2s, transform 0.15s, box-shadow 0.2s; letter-spacing: 0.3px;
-        }
-        .submit-btn:hover:not(:disabled) {
-          background: #2563EB;
-          transform: translateY(-1px);
-          box-shadow: 0 8px 28px rgba(59,130,246,0.35);
-        }
-        .submit-btn:active:not(:disabled) { transform: translateY(0); }
-        .submit-btn:disabled { opacity: 0.6; cursor: not-allowed; }
-        .footer-note { text-align: center; font-size: 11px; color: var(--text-muted); margin-top: 24px; }
-        .spin { animation: spin 0.8s linear infinite; }
+        .lg-wrap { width: 100%; max-width: 420px; animation: lg-rise .6s cubic-bezier(.2,.8,.2,1) .08s both; }
+        @keyframes lg-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+
+        .lg-pending { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; padding: 11px 14px; font-size: 13px; color: var(--text-primary);
+          background: color-mix(in srgb, var(--bg-surface) 75%, var(--blue-dim)); backdrop-filter: blur(8px);
+          border: 1px solid color-mix(in srgb, var(--blue) 45%, transparent); border-radius: 12px; animation: lg-rise .4s ease-out both; }
+        .lg-pending strong { color: var(--blue); }
+        .lg-pending .lg-dot { background: var(--blue); box-shadow: 0 0 0 0 var(--blue); }
+
+        .lg-card { position: relative; padding: 30px; border-radius: 22px; isolation: isolate;
+          background: color-mix(in srgb, var(--bg-surface) 88%, transparent); backdrop-filter: blur(14px);
+          border: 1px solid var(--border); box-shadow: 0 30px 80px -30px rgba(0,0,0,.55); }
+        /* Border glow that follows the cursor */
+        .lg-card::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; z-index: -1; pointer-events: none;
+          background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 0%), color-mix(in srgb, var(--blue) 85%, transparent), color-mix(in srgb, var(--orange) 50%, transparent) 40%, transparent 70%);
+          -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+          opacity: 0; transition: opacity .3s; }
+        .lg-card:hover::before, .lg-card:focus-within::before { opacity: 1; }
+        .lg-card.shake { animation: lg-shake .42s cubic-bezier(.36,.07,.19,.97); }
+        @keyframes lg-shake { 15%,85% { transform: translateX(-2px); } 30%,70% { transform: translateX(5px); } 45%,55% { transform: translateX(-7px); } }
+
+        .lg-head { margin-bottom: 20px; }
+        .lg-head h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.4px; color: var(--text-primary); margin: 0 0 4px; }
+        .lg-head p { font-size: 13.5px; color: var(--text-secondary); margin: 0; }
+        .lg-wave { display: inline-block; transform-origin: 70% 70%; animation: lg-wave 2.4s ease-in-out 0.6s 2; }
+        @keyframes lg-wave { 0%,60%,100% { transform: rotate(0); } 10%,30% { transform: rotate(14deg); } 20% { transform: rotate(-8deg); } 40% { transform: rotate(-4deg); } 50% { transform: rotate(10deg); } }
+
+        .lg-fields { display: flex; flex-direction: column; gap: 16px; }
+        .lg-err { display: flex; gap: 10px; align-items: flex-start; padding: 11px 13px; border-radius: 10px; font-size: 13px;
+          color: var(--red); background: var(--red-dim); border: 1px solid color-mix(in srgb, var(--red) 30%, transparent); animation: lg-rise .25s ease-out both; }
+        .lg-err svg { flex-shrink: 0; margin-top: 1px; }
+
+        .lg-google { width: 100%; padding: 12px; display: flex; align-items: center; justify-content: center; gap: 10px; border-radius: 12px;
+          background: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border); font: 600 14px 'DM Sans', sans-serif; cursor: pointer;
+          transition: transform .15s, border-color .2s, box-shadow .2s, background .2s; }
+        .lg-google:hover:not(:disabled) { transform: translateY(-1px); background: var(--bg-hover); border-color: color-mix(in srgb, var(--blue) 40%, transparent); box-shadow: 0 8px 20px -10px rgba(0,0,0,.35); }
+        .lg-google:active:not(:disabled) { transform: translateY(0); }
+        .lg-google:disabled { opacity: .55; cursor: not-allowed; }
+        .lg-or { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--text-muted); }
+        .lg-or::before, .lg-or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+
+        /* Floating-label inputs */
+        .lg-field { position: relative; }
+        .lg-field input { width: 100%; height: 58px; padding: 24px 44px 8px 42px; border-radius: 12px; outline: none;
+          background: var(--bg-elevated); border: 1px solid var(--border); color: var(--text-primary); font: 500 14.5px 'DM Sans', sans-serif;
+          transition: border-color .2s, box-shadow .2s, background .2s; }
+        .lg-field input:hover:not(:disabled) { border-color: color-mix(in srgb, var(--blue) 35%, var(--border)); }
+        .lg-field input:focus { border-color: var(--blue); box-shadow: 0 0 0 4px var(--blue-dim); background: var(--bg-surface); }
+        .lg-field input:disabled { opacity: .55; cursor: not-allowed; }
+        .lg-field label { position: absolute; left: 42px; top: 50%; transform: translateY(-50%); font-size: 14px; color: var(--text-muted);
+          pointer-events: none; transition: top .18s, font-size .18s, color .18s, transform .18s; }
+        .lg-field input:focus + label, .lg-field input:not(:placeholder-shown) + label { top: 10px; transform: none; font-size: 11px; font-weight: 600; letter-spacing: .4px; color: var(--text-secondary); }
+        .lg-field input:focus + label { color: var(--blue); }
+        .lg-field .lg-ic { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--text-muted); display: flex; transition: color .2s; pointer-events: none; }
+        .lg-field input:focus ~ .lg-ic { color: var(--blue); }
+        .lg-eye { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); width: 32px; height: 32px; display: grid; place-items: center;
+          border-radius: 8px; border: none; background: transparent; color: var(--text-muted); cursor: pointer; transition: color .2s, background .2s; }
+        .lg-eye:hover { color: var(--text-primary); background: var(--bg-hover); }
+        .lg-caps { display: flex; align-items: center; gap: 6px; margin-top: 7px; font-size: 12px; color: var(--amber); animation: lg-rise .2s ease-out both; }
+
+        .lg-submit { position: relative; overflow: hidden; width: 100%; padding: 14px; border: none; border-radius: 12px; cursor: pointer;
+          display: flex; align-items: center; justify-content: center; gap: 8px; font: 700 14.5px 'DM Sans', sans-serif; color: #fff;
+          background: linear-gradient(135deg, var(--blue), color-mix(in srgb, var(--blue) 70%, var(--purple)));
+          box-shadow: 0 10px 28px -12px var(--blue); transition: transform .15s, box-shadow .2s, filter .2s; }
+        .lg-submit:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 14px 32px -10px var(--blue); filter: brightness(1.06); }
+        .lg-submit:active:not(:disabled) { transform: translateY(0) scale(.99); }
+        .lg-submit:disabled { opacity: .7; cursor: not-allowed; }
+        .lg-submit .lg-arrow { transition: transform .2s; }
+        .lg-submit:hover:not(:disabled) .lg-arrow { transform: translateX(3px); }
+        .lg-submit.busy::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, rgba(255,255,255,.28) 50%, transparent 80%);
+          transform: translateX(-100%); animation: lg-shimmer 1.1s infinite; }
+        @keyframes lg-shimmer { to { transform: translateX(100%); } }
+
+        .lg-foot { text-align: center; font-size: 11.5px; color: var(--text-muted); margin-top: 20px; }
+        .lg-theme { position: fixed; right: 18px; bottom: 18px; z-index: 3; padding: 10px; border-radius: 999px;
+          background: var(--bg-surface); border: 1px solid var(--border); box-shadow: 0 8px 24px -8px rgba(0,0,0,.4); transition: transform .2s; }
+        .lg-theme:hover { transform: scale(1.06) rotate(-6deg); }
+        .spin { animation: spin .8s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
 
-        /* ── Mobile ── */
-        .mobile-branding {
-          display: none; flex-direction: column; align-items: center;
-          gap: 16px; padding: 32px 24px 0; text-align: center;
+        @media (max-width: 640px) {
+          .lg-score { top: auto; bottom: 18px; right: auto; left: 50%; translate: -50% 0; }
+          .lg-top { position: absolute; left: 0; right: 0; top: 22px; justify-content: center; }
+          .lg-center { justify-content: flex-start; padding: 96px 16px 80px; }
+          .lg-card { padding: 24px 20px; }
         }
-        .mobile-logo-img { width: 140px; height: auto; }
-        .mobile-nav { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
-        .mobile-pill {
-          display: flex; align-items: center; gap: 6px;
-          background: rgba(255,255,255,0.05); border: 1px solid var(--border);
-          border-radius: 999px; padding: 6px 14px;
-          font-size: 12px; font-weight: 500; color: var(--text-secondary);
-        }
-        .mobile-pill svg { color: var(--blue); }
-
-        @media (max-width: 1024px) {
-          .left  { padding: 48px 32px; }
-          .right { padding: 48px 32px; }
-          .logo-img { width: 150px; }
-        }
-        @media (max-width: 768px) {
-          .page { grid-template-columns: 1fr; height: auto; min-height: 100vh; overflow: visible; }
-          html, body { overflow: auto; }
-          .left { display: none; }
-          .right { padding: 0 0 40px; align-items: stretch; justify-content: flex-start; overflow: hidden; }
-          .mobile-branding { display: flex; }
-          .form-wrap { max-width: 100%; padding: 0 20px; margin-top: 24px; }
-          .card { padding: 28px 24px; }
-          .form-head h2 { font-size: 22px; }
-        }
-        @media (max-width: 400px) {
-          .card { padding: 22px 18px; border-radius: var(--radius-lg); }
+        @media (prefers-reduced-motion: reduce) {
+          .lg *, .lg *::before, .lg *::after { animation: none !important; transition: none !important; }
         }
       `}</style>
 
-      <div className="page">
+      <div className="lg">
+        <div className="lg-bg"><GigNetwork onMatch={() => setScore((n) => n + 1)} /></div>
 
-        {/* LEFT */}
-        <aside className="left">
-          <div className="left-glow-br" />
-          <div className="branding">
-            <div className="logo-wrap">
-              <Image
-                className="logo-img"
-                src="/images/logo.png"
-                alt="Giggre"
-                width={180}
-                height={60}
-                onError={(e) => {
-                  const t = e.currentTarget;
-                  t.style.display = "none";
-                  (t.nextElementSibling as HTMLElement)!.style.display = "flex";
-                }}
-              />
-              <div style={{ display:"none", alignItems:"center", gap:10 }}>
-                <div style={{ width:52,height:52,background:"linear-gradient(135deg,#3B82F6,#F97316)",borderRadius:14,display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"'Space Mono',monospace",fontWeight:700,fontSize:22,color:"#fff" }}>G</div>
-                <div style={{ fontFamily:"'Space Mono',monospace",fontWeight:700,fontSize:26 }}>
-                  <span style={{ color:"#3B82F6" }}>gigg</span><span style={{ color:"#F97316" }}>re</span>
-                </div>
-              </div>
-              <div className="console-badge"><span className="badge-dot" />Admin Console</div>
-            </div>
-            <div className="features">
-              {features.map((f, i) => (
-                <div className="feature" key={i}>
-                  <div className="feature-icon">{f.icon}</div>
-                  {f.label}
-                </div>
-              ))}
-            </div>
+        {score > 0 && (
+          <div key={score} className={`lg-score${score % 10 === 0 ? " big" : ""}`} aria-live="polite">
+            <span aria-hidden="true">{score % 10 === 0 ? "🏆" : "🎯"}</span>
+            <b>{score}</b> {score === 1 ? "gig" : "gigs"} matched
+            {score % 10 === 0 && <span className="lg-score-tag">Gig master!</span>}
           </div>
-        </aside>
+        )}
 
-        {/* RIGHT */}
-        <main className="right">
-          <div className="mobile-branding">
-            <Image
-              className="logo-img"
-              src="/images/logo.png"
-              alt="Giggre"
-              width={180}
-              height={60}
-              onError={(e) => {
-                const t = e.currentTarget;
-                t.style.display = "none";
-                (t.nextElementSibling as HTMLElement)!.style.display = "flex";
-              }}
-            />
-            <div style={{ display:"none",fontFamily:"'Space Mono',monospace",fontWeight:700,fontSize:22 }}>
-              <span style={{ color:"#3B82F6" }}>gigg</span><span style={{ color:"#F97316" }}>re</span>
-            </div>
-            <nav className="mobile-nav">
-              {mobilePills.map((p, i) => (
-                <div className="mobile-pill" key={i}>{p.icon}{p.label}</div>
-              ))}
-            </nav>
-          </div>
+        <div className="lg-top">
+          <Image className="lg-logo" src="/images/logo.png" alt="Giggre" width={120} height={40} priority />
+          <span className="lg-badge"><span className="lg-dot" />Admin Console</span>
+        </div>
 
-          <div className="form-wrap">
-            <div className="form-head">
-              <h2>Welcome back</h2>
-              <p>Sign in to your admin account</p>
-            </div>
-
+        <main className="lg-center">
+          <div className="lg-wrap" data-network-off>
             {pending != null && pending > 0 && (
-              <div className="pending-banner" role="status">
-                <span className="pending-dot" />
+              <div className="lg-pending" role="status">
+                <span className="lg-dot" />
                 <span>
                   <strong>{pending} new {pending === 1 ? "request is" : "requests are"}</strong> waiting for review. Sign in to see {pending === 1 ? "it" : "them"}.
                 </span>
               </div>
             )}
 
-            <div className="card">
-              <div className="form-fields">
-
-                {/* Error box */}
-                {(error || signInProblem) && (
-                  <div className="err-box">
-                    <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor">
+            <div
+              ref={cardRef}
+              key={shake}
+              className={`lg-card${shake ? " shake" : ""}`}
+              onPointerMove={onCardMove}
+            >
+              <div className="lg-head">
+                <h2>Welcome back <span className="lg-wave" aria-hidden="true">👋</span></h2>
+                <p>Sign in to your admin account</p>
+              </div>
+              <div className="lg-fields">
+                {shownError && (
+                  <div className="lg-err" role="alert">
+                    <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                       <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
                     </svg>
-                    {error || signInProblem}
+                    {shownError}
                   </div>
                 )}
 
-                {/* ── Google sign-in ── */}
-                <button
-                  type="button"
-                  className="google-btn"
-                  onClick={handleGoogleLogin}
-                  disabled={isAnyLoading}
-                >
-                  {googleLoading ? (
-                    <svg className="spin" width="16" height="16" fill="none" viewBox="0 0 24 24">
-                      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" opacity="0.25" />
-                      <path fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" opacity="0.75" />
-                    </svg>
-                  ) : (
+                <button type="button" className="lg-google" onClick={handleGoogleLogin} disabled={isAnyLoading}>
+                  {googleLoading ? <Spinner /> : (
                     /* Official Google "G" logo SVG — required by Google's brand guidelines */
                     <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
                       <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
@@ -508,67 +304,59 @@ export default function LoginPage() {
                   {googleLoading ? "Signing in…" : "Continue with Google"}
                 </button>
 
-                {/* ── Divider ── */}
-                <div className="divider">or sign in with email</div>
+                <div className="lg-or">or sign in with email</div>
 
-                {/* ── Email field ── */}
-                <div>
-                  <label className="field-label">Email Address</label>
-                  <div className="input-wrap">
-                    <span className="input-icon">
-                      <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
+                {/* The fields are inside the form, so Enter signs in. */}
+                <form onSubmit={handleLogin} className="lg-fields">
+                  <div className="lg-field">
+                    <input id="lg-email" type="email" required autoComplete="username" value={email}
+                      onChange={(e) => setEmail(e.target.value)} placeholder=" " disabled={isAnyLoading} />
+                    <label htmlFor="lg-email">Email address</label>
+                    <span className="lg-ic">
+                      <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
                     </span>
-                    <input className="field-input" type="email" required value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="admin@giggre.com" disabled={isAnyLoading} />
                   </div>
-                </div>
 
-                {/* ── Password field ── */}
-                <div>
-                  <label className="field-label">Password</label>
-                  <div className="input-wrap">
-                    <span className="input-icon">
-                      <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
-                    </span>
-                    <input className="field-input" type={showPassword ? "text" : "password"}
-                      required value={password} onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••" disabled={isAnyLoading} />
-                    <button type="button" className="toggle-pw"
-                      onClick={() => setShowPassword(!showPassword)} disabled={isAnyLoading}>
-                      {showPassword ? (
-                        <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" /></svg>
-                      ) : (
-                        <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
-                      )}
-                    </button>
+                  <div>
+                    <div className="lg-field">
+                      <input id="lg-password" type={showPassword ? "text" : "password"} required autoComplete="current-password"
+                        value={password} onChange={(e) => setPassword(e.target.value)} onKeyUp={onKey} onKeyDown={onKey}
+                        onBlur={() => setCapsLock(false)} placeholder=" " disabled={isAnyLoading} />
+                      <label htmlFor="lg-password">Password</label>
+                      <span className="lg-ic">
+                        <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
+                      </span>
+                      <button type="button" className="lg-eye" onClick={() => setShowPassword((v) => !v)} disabled={isAnyLoading}
+                        aria-label={showPassword ? "Hide password" : "Show password"}>
+                        {showPassword ? (
+                          <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" /></svg>
+                        ) : (
+                          <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
+                        )}
+                      </button>
+                    </div>
+                    {capsLock && (
+                      <div className="lg-caps" role="status">
+                        <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z" /></svg>
+                        Caps Lock is on
+                      </div>
+                    )}
                   </div>
-                </div>
 
-                {/* ── Submit ── */}
-                <form onSubmit={handleLogin}>
-                  <button type="submit" className="submit-btn" disabled={isAnyLoading}>
-                    {loading ? (
-                      <>
-                        <svg className="spin" width="16" height="16" fill="none" viewBox="0 0 24 24">
-                          <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" opacity="0.25" />
-                          <path fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" opacity="0.75" />
-                        </svg>
-                        Signing in…
-                      </>
-                    ) : "Sign In with Email"}
+                  <button type="submit" className={`lg-submit${loading ? " busy" : ""}`} disabled={isAnyLoading}>
+                    {loading ? <><Spinner />Signing in…</> : (
+                      <>Sign in<svg className="lg-arrow" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M5 12h14m-6-6l6 6-6 6" /></svg></>
+                    )}
                   </button>
                 </form>
-
               </div>
             </div>
 
-            <p className="footer-note">© 2026 Giggre. All rights reserved.</p>
+            <p className="lg-foot">© {new Date().getFullYear()} Giggre · Admins only</p>
           </div>
         </main>
-        <div className="fixed bottom-4 right-4 z-50 bg-white dark:bg-gray-800 p-3 rounded-full shadow-lg hover:scale-105 transition-transform">
-          <ThemeToggle />
-        </div>
+
+        <div className="lg-theme"><ThemeToggle /></div>
       </div>
     </>
   );
