@@ -10,7 +10,7 @@ import Button from "@/components/ui/Button";
 import { toast } from "@/components/ui/Toaster";
 import { auth } from "@/lib/firebase";
 import { readApiJson } from "@/lib/apiResponse";
-import type { BulkGigPreview } from "@/lib/bulkGigs";
+import type { BulkGigPreview, ResolvedLocation } from "@/lib/bulkGigs";
 
 /** Keep in sync with MAX_HOSTS in the host-gigs route. Searched in batches of HOST_BATCH. */
 export const MAX_HOSTS = 300;
@@ -177,7 +177,7 @@ export async function callRow(body: object) {
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify(body),
   });
-  const data = await readApiJson<{ ok?: boolean; errors?: string[]; skillNotFound?: boolean; locationNotFound?: boolean; suggestions?: Suggestion[]; preview?: BulkGigPreview; gigId?: string; version?: string }>(res);
+  const data = await readApiJson<{ ok?: boolean; errors?: string[]; skillNotFound?: boolean; locationNotFound?: boolean; suggestions?: Suggestion[]; preview?: BulkGigPreview; gigId?: string; version?: string; duplicate?: boolean; resolved?: ResolvedLocation }>(res);
   if (!res.ok) return { ok: false, errors: [data.error ?? `Request failed (HTTP ${res.status}).`] };
   return data;
 }

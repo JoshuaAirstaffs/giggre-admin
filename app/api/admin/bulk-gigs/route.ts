@@ -12,8 +12,9 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
-import { createGigWithPrivateLocation } from "@/lib/gigLocationPrivacy.server";
+import { privateLocationRef, splitGigLocation } from "@/lib/gigLocationPrivacy.server";
 import { GeoPoint, Timestamp } from "firebase-admin/firestore";
+import { createHash } from "node:crypto";
 import type { BulkGigRow, BulkGigPreview, ResolvedLocation } from "@/lib/bulkGigs";
 import { findHost } from "@/lib/findHost.server";
 import { EXPERIENCE, hasBlockedTerm, resolveLocation, skillsByName, suggestLocations, unverifiedLimitError } from "@/lib/bulkGigs.server";
@@ -109,8 +110,12 @@ export async function POST(req: NextRequest) {
 
     // Location (reuse what the check resolved, so a create doesn't geocode again)
     const given = body?.resolved as ResolvedLocation | undefined;
+    // A check may also reuse it when the row pins the same spot (many generated
+    // gigs share a host's few places): one map lookup per place, not per row.
+    const samePin = !!given && row.lat !== "" && row.lng !== "" &&
+      Math.abs(Number(row.lat) - Number(given.lat)) < 1e-7 && Math.abs(Number(row.lng) - Number(given.lng)) < 1e-7;
     const location: ResolvedLocation | string =
-      create && given && Number.isFinite(given.lat) && Number.isFinite(given.lng)
+      (create || samePin) && given && Number.isFinite(given.lat) && Number.isFinite(given.lng)
         ? { lat: given.lat, lng: given.lng, address: s(given.address) || row.address, place: given.place ?? null }
         : await resolveLocation(row);
     if (typeof location === "string") errors.push(location);
@@ -155,7 +160,7 @@ export async function POST(req: NextRequest) {
       const suggestions = locationNotFound && row.address && !row.lat && !row.lng
         ? await suggestLocations(row.address, hostCountry)
         : [];
-      return NextResponse.json({ ok: false, errors, skillNotFound, locationNotFound, suggestions });
+      return NextResponse.json({ ok: false, errors, skillNotFound, locationNotFound, suggestions, ...(locationNotFound ? {} : { resolved: location }) });
     }
 
     const preview: BulkGigPreview = {
@@ -174,9 +179,9 @@ export async function POST(req: NextRequest) {
 
     // Same shape as OpenGigModel.toMap() + the extras post_open_gig_screen adds.
     const createdAt = Timestamp.now();
-    // Public doc gets a ~1 km location; the exact one goes to its private
-    // record (lib/gigLocationPrivacy.server.ts).
-    const ref = await createGigWithPrivateLocation("open_gigs", {
+    const generated = body?.generated === true;
+    const ref = adminDb.collection("open_gigs").doc();
+    const gig = {
       hostId: host.id,
       hostName: preview.hostName,
       title: row.title,
@@ -205,8 +210,52 @@ export async function POST(req: NextRequest) {
         adminId: decoded.uid,
         adminName: String(admin.name ?? admin.email ?? "Admin"),
         batchId: s(body?.batchId) || null,
+        ...(generated ? { generated: true } : {}),
       },
-    });
+    };
+
+    // Public doc gets a ~1 km location; the exact one goes to its private
+    // record (lib/gigLocationPrivacy.server.ts), written together with it.
+    const parts = splitGigLocation(gig, ref.id);
+    const exact = { ...parts.private, hostId: host.id };
+
+    if (!generated) {
+      const batch = adminDb.batch();
+      batch.create(ref, parts.public);
+      batch.set(privateLocationRef(ref), exact);
+      await batch.commit();
+    } else {
+      // Generated gigs (several admins may generate for the same hosts): one
+      // open gig per host + title, whatever the date. The lock and the gig are
+      // written in one transaction, so two admins posting the same gig at once
+      // can't both succeed. A lock whose gig is gone or no longer open is reused.
+      // lockTitle: the job's English title, so the same job in Tagalog and in English counts once.
+      const lockTitle = typeof body?.lockTitle === "string" && body.lockTitle.trim() ? body.lockTitle.slice(0, 200) : row.title;
+      const title = lockTitle.toLowerCase().replace(/\s+/g, " ").trim();
+      const key = createHash("sha256").update(`title|${host.id}|${title}`).digest("hex").slice(0, 32);
+      const lockRef = adminDb.doc(`bulk_gig_locks/${key}`);
+      const taken = await adminDb.runTransaction(async (tx) => {
+        const lock = await tx.get(lockRef);
+        if (lock.exists) {
+          const l = lock.data() ?? {};
+          const other = await tx.get(adminDb.doc(`open_gigs/${String(l.gigId ?? "_")}`));
+          if (other.exists && other.data()?.status === "open") {
+            const at = l.at instanceof Timestamp ? l.at.toDate().toISOString() : null;
+            return { by: String(l.adminName ?? "another admin"), at, gigId: other.id };
+          }
+        }
+        tx.set(lockRef, { gigId: ref.id, hostId: host.id, title: row.title, adminId: decoded.uid, adminName: gig.bulkUpload.adminName, at: createdAt });
+        tx.create(ref, parts.public);
+        tx.set(privateLocationRef(ref), exact);
+        return null;
+      });
+      if (taken) {
+        return NextResponse.json({
+          ok: false, duplicate: true, duplicateOf: taken.gigId,
+          errors: [`Already posted by ${taken.by}${taken.at ? ` on ${new Date(taken.at).toLocaleDateString("en-US", { dateStyle: "medium" })}` : ""} (same host and title).`],
+        });
+      }
+    }
     // version = what gigVersion() gives a gig never edited (written back into the workbook).
     return NextResponse.json({ ok: true, preview, gigId: ref.id, version: String(createdAt.toMillis()) });
   } catch (err: any) {

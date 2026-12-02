@@ -28,6 +28,7 @@ import { patchCells, saveBlob, updatedName, type CellEdit } from "@/lib/xlsxPatc
 import type { HostGigsResult, OpenGigHost } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import { REGION_ORDER, regionKeyOf } from "@/lib/regions";
 import { HOST_BATCH, LatLngForm, MAX_HOSTS, callRow, hostKey, money, type Suggestion } from "./bulkUi";
+import GenerateGigs from "./GenerateGigs";
 
 type NewStatus =
   | { state: "checking" }
@@ -720,7 +721,9 @@ export default function GigWorkbook() {
               {listRows.map((h) => (
                 <label key={h.id} className={`wb-host${picked.has(h.id) ? " on" : ""}`}>
                   <input type="checkbox" checked={picked.has(h.id)} onChange={() => togglePick(h.id)} />
-                  <span className="who"><b>{h.name || "(no name)"}</b><span>{h.email || h.id}</span></span>
+                  <span className="who"><b>{h.name || "(no name)"}</b><span>{h.email || h.id}</span>
+                    {h.generated > 0 && <span style={{ color: "var(--amber)" }}>{plural(h.generated, "generated gig")}{h.generatedBy.length ? ` by ${h.generatedBy.join(", ")}` : ""}</span>}
+                  </span>
                   <span className="cnt"><b>{h.count}</b> gig{h.count === 1 ? "" : "s"}<span>{h.last ? `last ${fmtDate(h.last)}` : ""}</span></span>
                 </label>
               ))}
@@ -750,6 +753,8 @@ export default function GigWorkbook() {
           )}
         </div>
       </section>
+
+      <GenerateGigs found={found} skills={skills} />
 
       {/* ── Step 2 ─────────────────────────────────────────────────────── */}
       <section className="dh-step">

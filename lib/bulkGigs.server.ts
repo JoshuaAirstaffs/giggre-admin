@@ -73,6 +73,35 @@ function periodKey(resetPeriod: string, resetEpoch: number): string {
   return `${Math.round(resetEpoch)}|${resetPeriod}|${bucket}`;
 }
 
+/**
+ * How much an unverified host can still put into one gig (amount × workers),
+ * or null when there's no limit (verified host, or limits off). `left` has it
+ * in each currency whose exchange rate is available (USD always).
+ */
+export async function unverifiedRoom(hostId: string, isVerified: unknown): Promise<{ maxUsd: number; leftUsd: number; left: Record<string, number> } | null> {
+  if (isVerified === "verified") return null;
+  const cfg = (await adminDb.doc("general_config/unverified_limits").get()).data();
+  const maxUsd = pos(cfg?.maxUsd);
+  if (!cfg || cfg.enabled !== true || !maxUsd) return null;
+  const periods = ["never", "daily", "weekly", "monthly", "yearly"];
+  const period = periods.includes(cfg.resetPeriod) ? cfg.resetPeriod : "never";
+  const key = periodKey(period, pos(cfg.resetEpoch) ?? 0);
+  const fxDoc = (await adminDb.doc("general_config/fx_rates").get()).data() ?? {};
+  const php = pos(fxDoc.override?.PHP) ?? pos(fxDoc.rates?.PHP);
+  const rates: Record<string, number> = { USD: 1, ...(php ? { PHP: php } : {}) };
+  const totals = (await adminDb.doc(`transaction_totals/${hostId}`).get()).data();
+  let usedUsd = 0;
+  if (totals && (totals.periodKey ?? "0|never|all") === key) {
+    for (const map of [totals.worker, totals.host]) {
+      for (const [c, v] of Object.entries((map ?? {}) as Record<string, unknown>)) {
+        if (typeof v === "number" && v > 0 && rates[c]) usedUsd += c === "USD" ? v : v / rates[c];
+      }
+    }
+  }
+  const leftUsd = Math.max(0, maxUsd - usedUsd);
+  return { maxUsd, leftUsd, left: Object.fromEntries(Object.entries(rates).map(([c, r]) => [c, leftUsd * r])) };
+}
+
 /** Null when the gig fits, otherwise the reason (same wording as the app). */
 export async function unverifiedLimitError(hostId: string, isVerified: unknown, amount: number, ccy: string): Promise<string | null> {
   if (isVerified === "verified") return null;

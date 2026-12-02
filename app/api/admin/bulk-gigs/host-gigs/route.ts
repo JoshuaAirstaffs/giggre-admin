@@ -14,7 +14,7 @@ import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { withExactGigs } from "@/lib/gigLocationPrivacy.server";
 import type { DocumentData, Timestamp } from "firebase-admin/firestore";
 import { findHost } from "@/lib/findHost.server";
-import { sheetGig } from "@/lib/bulkGigs.server";
+import { sheetGig, unverifiedRoom } from "@/lib/bulkGigs.server";
 import type { SheetGig } from "@/lib/gigSheet";
 
 export const maxDuration = 60;
@@ -47,7 +47,13 @@ const areaKey = (g: DocumentData) => {
 export interface HostLookup {
   /** What the admin typed. */
   query: string;
-  host: { id: string; name: string; email: string } | null;
+  /** countryCode: the host's country from their profile (ISO 2-letter), when set. */
+  host: { id: string; name: string; email: string; countryCode?: string } | null;
+  /**
+   * Unverified host: the most one gig can pay (amount × workers) under the
+   * unverified limit, per currency. Absent when verified or limits are off.
+   */
+  unverified?: { maxUsd: number; left: Record<string, number> };
   /** Deletable gigs listed for this host. */
   deletable: number;
   /** Open Gigs left out because they're in use (or not open). */
@@ -95,7 +101,7 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 }
 
 /** A found host's deletable / editable gigs (nobody applied, nobody hired). */
-async function hostGigs(host: { id: string; name: string; email: string }): Promise<{ gigs: HostGig[]; inUse: number }> {
+async function hostGigs(host: { id: string; name: string; email: string; countryCode?: string }): Promise<{ gigs: HostGig[]; inUse: number }> {
   const snap = await adminDb.collection("open_gigs").where("hostId", "==", host.id).get();
   // Exact location for the sheet (the gig doc only has the ~1 km one).
   const exactGigs = await withExactGigs(snap.docs.map((d) => ({ ref: d.ref, data: d.data(), d })));
@@ -121,7 +127,11 @@ export interface OpenGigHost {
   posted: number[];
   /** Province / state key of each of those gigs (same order as `posted`; see areaKey). */
   areas: string[];
+  /** Open gigs made with Generate gigs, and the admins who posted them. */
+  generated: number;
+  generatedBy: string[];
 }
+
 
 export async function POST(req: NextRequest) {
   try {
@@ -141,12 +151,17 @@ export async function POST(req: NextRequest) {
       // Look the accounts up in parallel, then each account's gigs once
       // (the same account typed twice, e.g. email and user ID, is listed once).
       const docs = await mapLimit(queries, 10, (q) => findHost(q).catch(() => null));
-      const unique = new Map<string, { id: string; name: string; email: string }>();
+      const unique = new Map<string, { id: string; name: string; email: string; countryCode?: string }>();
       for (const d of docs) {
-        if (d && !unique.has(d.id)) unique.set(d.id, { id: d.id, name: String(d.data()?.name ?? ""), email: String(d.data()?.email ?? "") });
+        if (!d || unique.has(d.id)) continue;
+        const country = typeof d.data()?.countryCode === "string" ? String(d.data()!.countryCode).trim().toUpperCase() : "";
+        unique.set(d.id, { id: d.id, name: String(d.data()?.name ?? ""), email: String(d.data()?.email ?? ""), ...(country ? { countryCode: country } : {}) });
       }
       const ids = [...unique.keys()];
       const lists = await mapLimit(ids, 8, (id) => hostGigs(unique.get(id)!));
+      const verified = new Map(docs.filter((d) => d).map((d) => [d!.id, d!.data()?.isVerified]));
+      const rooms = await mapLimit(ids, 8, (id) => unverifiedRoom(id, verified.get(id)).catch(() => null));
+      const roomOf = new Map(ids.map((id, i) => [id, rooms[i]]));
       const byHost = new Map(ids.map((id, i) => [id, lists[i]]));
       const hosts: HostLookup[] = [];
       const gigs: HostGig[] = [];
@@ -158,7 +173,8 @@ export async function POST(req: NextRequest) {
         if (listed.has(d.id)) { hosts.push({ query, host, deletable: 0, inUse: 0 }); return; }
         listed.add(d.id);
         const r = byHost.get(d.id)!;
-        hosts.push({ query, host, deletable: r.gigs.length, inUse: r.inUse });
+        const room = roomOf.get(d.id);
+        hosts.push({ query, host, deletable: r.gigs.length, inUse: r.inUse, ...(room ? { unverified: { maxUsd: room.maxUsd, left: room.left } } : {}) });
         gigs.push(...r.gigs);
       });
       gigs.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
@@ -171,12 +187,19 @@ export async function POST(req: NextRequest) {
       // (The workers sub-collection isn't read here, so a count can include a
       // gig with a hired worker; the download leaves those out.)
       const snap = await adminDb.collection("open_gigs").where("status", "==", "open")
-        .select("hostId", "status", "createdAt", "applicants", "filledSlotCount", "assignedWorkerId", "workerId", "slotsClosed", "place").get();
+        .select("hostId", "status", "createdAt", "applicants", "filledSlotCount", "assignedWorkerId", "workerId", "slotsClosed", "bulkUpload", "place").get();
       const posted = new Map<string, number[]>();
       const areas = new Map<string, string[]>();
+      const gen = new Map<string, { n: number; by: Set<string> }>();
       for (const d of snap.docs) {
         const g = d.data();
         const hostId = typeof g.hostId === "string" ? g.hostId : "";
+        if (hostId && g.bulkUpload?.generated === true) {
+          const e = gen.get(hostId) ?? { n: 0, by: new Set<string>() };
+          e.n++;
+          if (g.bulkUpload.adminName) e.by.add(String(g.bulkUpload.adminName));
+          gen.set(hostId, e);
+        }
         if (!hostId || blockedReason(g, false) || g.slotsClosed === true || g.assignedWorkerId || g.workerId) continue;
         posted.set(hostId, [...(posted.get(hostId) ?? []), millis(g.createdAt) ?? 0]);
         areas.set(hostId, [...(areas.get(hostId) ?? []), areaKey(g)]);
@@ -188,12 +211,13 @@ export async function POST(req: NextRequest) {
         for (const u of users) {
           if (!u.exists) continue;
           const h = u.data() ?? {};
-          hosts.push({ id: u.id, name: String(h.name ?? ""), email: String(h.email ?? ""), posted: posted.get(u.id) ?? [], areas: areas.get(u.id) ?? [] });
+          hosts.push({ id: u.id, name: String(h.name ?? ""), email: String(h.email ?? ""), posted: posted.get(u.id) ?? [], areas: areas.get(u.id) ?? [], generated: gen.get(u.id)?.n ?? 0, generatedBy: [...(gen.get(u.id)?.by ?? [])] });
         }
       }
       hosts.sort((a, b) => b.posted.length - a.posted.length);
       return NextResponse.json({ ok: true, hosts });
     }
+
 
     if (action === "delete") {
       const hostIds = new Set<string>(
