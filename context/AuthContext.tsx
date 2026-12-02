@@ -47,6 +47,8 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   hasPermission: (module: ModuleKey) => boolean;
   isSuperAdmin: boolean;
+  /** Why the last sign-in was turned away after Firebase accepted it (shown on the login page). */
+  signInProblem: string | null;
 }
 
 // ─── Context ──────────────────────────────────────────────────────────────────
@@ -58,7 +60,21 @@ const AuthContext = createContext<AuthContextValue>({
   isAuthenticated: false,
   hasPermission: () => false,
   isSuperAdmin: false,
+  signInProblem: null,
 });
+
+/** A sign-in that failed while loading the admin record, in words an admin can act on. */
+function lookupProblem(err: any): string {
+  const code = String(err?.code ?? "");
+  const text = String(err?.message ?? "");
+  if (code === "unavailable" || /offline|network|fetch/i.test(text)) {
+    return "Signed in, but couldn't reach the Giggre database. A browser extension (ad blocker or privacy shield) may be blocking firestore.googleapis.com: allow this site in it, or try another browser or an incognito window.";
+  }
+  if (code === "permission-denied") {
+    return "Signed in, but the database refused to read your admin record (permission denied). Ask a super admin to check your admin account.";
+  }
+  return `Signed in, but your admin record couldn't be loaded (${code || text || "unknown error"}). Try again, or ask a super admin.`;
+}
 
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
@@ -66,6 +82,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [user, setUser] = useState<AdminUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [signInProblem, setSignInProblem] = useState<string | null>(null);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
@@ -75,6 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       setFirebaseUser(fbUser);
 
+      if (fbUser) setSignInProblem(null);
       if (!fbUser) {
         // console.log("No Firebase user — clearing state");
         setUser(null);
@@ -96,6 +114,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
           if (!data.isActive) {
             // console.warn("Admin is inactive — signing out");
+            setSignInProblem("This admin account is deactivated. Ask a super admin to reactivate it.");
             await auth.signOut();
             setUser(null);
             setLoading(false);
@@ -135,6 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (pendingSnap.empty) {
         // console.warn("No pending record found for:", fbUser.email, "— denying access");
+          setSignInProblem(`${fbUser.email ?? "This account"} isn't an admin. Ask a super admin to add this email under Admins.`);
           await auth.signOut();
           setUser(null);
           setLoading(false);
@@ -147,6 +167,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (!pendingData.isActive) {
           // console.warn("Pending admin is inactive — signing out");
+          setSignInProblem("This admin invite is deactivated. Ask a super admin to reactivate it.");
           await auth.signOut();
           setUser(null);
           setLoading(false);
@@ -179,6 +200,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(promotedUser);
       } catch (err) {
         console.error("AuthContext: sign-in lookup failed, signing out —", err);
+        setSignInProblem(lookupProblem(err));
         await auth.signOut();
         setUser(null);
       } finally {
@@ -250,6 +272,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAuthenticated: !!user,
         hasPermission,
         isSuperAdmin: user?.role === "super_admin",
+        signInProblem,
       }}
     >
       {children}
