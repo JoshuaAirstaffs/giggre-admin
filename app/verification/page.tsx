@@ -240,10 +240,11 @@ const STATUS_BADGE: Record<string, { icon: React.ReactNode }> = {
 
 // ─── Doc Viewer Modal ─────────────────────────────────────────────────────────
 
-function getDocType(filename: string): "image" | "pdf" | "other" {
+function getDocType(filename: string): "image" | "pdf" | "video" | "other" {
   const ext = filename.split(".").pop()?.toLowerCase() ?? "";
-  if (["jpg", "jpeg", "png", "gif", "webp", "bmp"].includes(ext)) return "image";
+  if (["jpg", "jpeg", "jfif", "png", "gif", "webp", "avif", "bmp"].includes(ext)) return "image";
   if (ext === "pdf") return "pdf";
+  if (["mp4", "mov", "webm", "m4v"].includes(ext)) return "video";
   return "other";
 }
 
@@ -383,6 +384,9 @@ function DocViewerModal({ doc, onClose }: { doc: VerificationDocument | null; on
               title={displayName}
               style={{ width: "100%", height: "75vh", border: "none", background: "#fff" }}
             />
+          )}
+          {type === "video" && (
+            <video src={doc.url} controls style={{ maxWidth: "100%", maxHeight: "70vh", display: "block" }} />
           )}
           {type === "other" && (
             <div className="dv-other">
