@@ -9,6 +9,7 @@ import Badge from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
 import Modal, { ConfirmDialog } from "@/components/ui/Modal";
 import { useAuthGuard } from "@/hooks/useAuthGuard";
+import { useAuth } from "@/context/AuthContext";
 import {
   collection,
   onSnapshot,
@@ -16,6 +17,8 @@ import {
   getDoc,
   getDocs,
   updateDoc,
+  writeBatch,
+  deleteField,
   serverTimestamp,
   Timestamp,
   GeoPoint,
@@ -30,7 +33,7 @@ import {
   Search, ChevronDown, ChevronUp, X,
   Users, ArrowUpDown, ExternalLink, Clock, ShieldOff,
   Ban, ShieldCheck, Trash2, AlertTriangle, Briefcase, CheckCircle,
-  Copy, Check, UserPlus,
+  Copy, Check, UserPlus, BadgeCheck,
 } from "lucide-react";
 
 import { useCurrency } from "@/context/CurrencyContext";
@@ -117,6 +120,8 @@ interface AppUser {
   pendingDeletion: boolean;
   scheduledDeleteAt: Timestamp | null;
   isVerified: string | null;
+  /** Verified by an admin from this page, without a verification request (see handleVerify). */
+  verifiedDirectly: boolean;
   // Additional stats
   quickGigDailyDeclineCount: number;
   quickGigTotalDeclines: number;
@@ -222,6 +227,7 @@ function toUser(id: string, d: Record<string, any>): AppUser {
     lastOnline:  d.lastOnline instanceof Timestamp ? d.lastOnline : null,
     ban_reason:  typeof d.ban_reason === "string" ? d.ban_reason : null,
     isVerified:  typeof d.isVerified === "string" ? d.isVerified : null,
+    verifiedDirectly: !!d.verifiedDirectly && d.isVerified === "verified",
     isDeleted:   d.isDeleted   ?? false,
     deletedAt:   d.deletedAt instanceof Timestamp ? d.deletedAt : null,
   };
@@ -396,6 +402,10 @@ interface ExpandedRowProps {
   onUnban: () => void;
   onDelete: () => void;
   onCancelDeletion: () => void;
+  /** Admin has the Verification module (verifying is what unlocks Send / Withdraw). */
+  canVerify: boolean;
+  onVerify: () => void;
+  onUnverify: () => void;
   actionLoading: string | null;
   onViewGigs: () => void;
   onViewWorkedGigs: () => void;
@@ -404,6 +414,7 @@ interface ExpandedRowProps {
 const ExpandedRow = memo(function ExpandedRow({
   user, colSpan, applicableTier, suspended, canSuspend,
   onViewProfile, onSuspend, onLiftSuspension, onBan, onUnban, onDelete, onCancelDeletion,
+  canVerify, onVerify, onUnverify,
   actionLoading, onViewGigs, onViewWorkedGigs,
 }: ExpandedRowProps) {
   return (
@@ -562,6 +573,28 @@ const ExpandedRow = memo(function ExpandedRow({
             Gigs Completed
           </Button>
 
+          {!user.isDeleted && canVerify && (
+            user.isVerified !== "verified" ? (
+              <Button
+                variant="success" size="sm"
+                icon={BadgeCheck}
+                loading={actionLoading === "verify"}
+                onClick={onVerify}
+              >
+                Verify directly
+              </Button>
+            ) : user.verifiedDirectly ? (
+              <Button
+                variant="secondary" size="sm"
+                icon={ShieldOff}
+                loading={actionLoading === "unverify"}
+                onClick={onUnverify}
+              >
+                Remove verification
+              </Button>
+            ) : null
+          )}
+
           {!user.isDeleted && (
             <>
               {suspended ? (
@@ -645,10 +678,12 @@ const ExpandedRow = memo(function ExpandedRow({
 
 const PAGE_SIZE = 15;
 
-type ConfirmAction = "ban" | "unban" | "lift" | "delete" | "cancel_deletion" | null;
+type ConfirmAction = "ban" | "unban" | "lift" | "delete" | "cancel_deletion" | "verify" | "unverify" | null;
 
 function UsersPageInner() {
   const { user: adminUser } = useAuthGuard({ module: "users" });
+  const { hasPermission } = useAuth();
+  const canVerify = hasPermission("verification");
   const router = useRouter();
   const searchParams = useSearchParams();
   const { symbol } = useCurrency();
@@ -915,6 +950,78 @@ function UsersPageInner() {
     }
   }, [targetUser, adminUser, closeConfirm]);
 
+  // Verify directly: an admin bypass of the verification request (ID check).
+  // Sets users.isVerified like an approval on the Verification page, so the
+  // app's onVerificationStatusChanged push ("Verification Approved") still
+  // fires. A request still waiting in the queue is closed as verified too.
+  const handleVerify = useCallback(async () => {
+    if (!targetUser || !adminUser || !canVerify) return;
+    setActionLoading("verify");
+    const by = adminUser.displayName ?? adminUser.email ?? adminUser.uid;
+    try {
+      const reqRef = doc(db, "verification_requests", targetUser.id);
+      const req = await getDoc(reqRef);
+      const batch = writeBatch(db);
+      batch.update(doc(db, "users", targetUser.id), {
+        isVerified: "verified",
+        verifiedDirectly: { by: adminUser.uid, byName: by, at: serverTimestamp(), prev: targetUser.isVerified ?? "unverified" },
+        updatedAt: serverTimestamp(),
+      });
+      if (req.exists() && req.data()?.status === "pending") {
+        batch.update(reqRef, {
+          status: "verified", reviewedAt: serverTimestamp(), reviewedBy: by,
+          rejectReason: null, updatedAt: serverTimestamp(), verifiedDirectly: true,
+        });
+      }
+      await batch.commit();
+      await writeLog({
+        actorId: adminUser.uid,
+        actorName: adminUser.displayName ?? "Admin",
+        actorEmail: adminUser.email ?? "",
+        module: "verification",
+        action: "verification_verified",
+        description: `Verified ${targetUser.name} directly (no verification request review)`,
+        targetId: targetUser.id,
+        targetName: targetUser.name,
+        affectedFiles: [`users/${targetUser.id}`, ...(req.exists() && req.data()?.status === "pending" ? [`verification_requests/${targetUser.id}`] : [])],
+      });
+      closeConfirm();
+    } catch (err) {
+      console.error("[UsersPage] verify error:", err);
+    } finally {
+      setActionLoading(null);
+    }
+  }, [targetUser, adminUser, canVerify, closeConfirm]);
+
+  // Undo of Verify directly only (verifications from a reviewed request are undone on the Verification page).
+  const handleUnverify = useCallback(async () => {
+    if (!targetUser || !adminUser || !canVerify || !targetUser.verifiedDirectly) return;
+    setActionLoading("unverify");
+    try {
+      await updateDoc(doc(db, "users", targetUser.id), {
+        isVerified: "unverified",
+        verifiedDirectly: deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+      await writeLog({
+        actorId: adminUser.uid,
+        actorName: adminUser.displayName ?? "Admin",
+        actorEmail: adminUser.email ?? "",
+        module: "verification",
+        action: "verification_undone",
+        description: `Removed the direct verification of ${targetUser.name}`,
+        targetId: targetUser.id,
+        targetName: targetUser.name,
+        affectedFiles: [`users/${targetUser.id}`],
+      });
+      closeConfirm();
+    } catch (err) {
+      console.error("[UsersPage] unverify error:", err);
+    } finally {
+      setActionLoading(null);
+    }
+  }, [targetUser, adminUser, canVerify, closeConfirm]);
+
   const handleBan = useCallback(async () => {
     if (!targetUser || !adminUser) return;
     setActionLoading("ban");
@@ -1100,8 +1207,10 @@ function UsersPageInner() {
       case "unban":            return handleUnban();
       case "delete":           return handleDelete();
       case "cancel_deletion":  return handleCancelDeletion();
+      case "verify":           return handleVerify();
+      case "unverify":         return handleUnverify();
     }
-  }, [confirmAction, handleSuspend, handleLiftSuspension, handleBan, handleUnban, handleDelete, handleCancelDeletion]);
+  }, [confirmAction, handleSuspend, handleLiftSuspension, handleBan, handleUnban, handleDelete, handleCancelDeletion, handleVerify, handleUnverify]);
 
   const handleCopy = useCallback((key: string, text: string) => {
     navigator.clipboard.writeText(text).then(() => {
@@ -1367,6 +1476,18 @@ function UsersPageInner() {
       title: "Schedule Deletion",
       message: `Schedule ${targetUser?.name}'s account for deletion? The account will be permanently deleted in 30 days. You can cancel this during the grace period.`,
       label: "Schedule Deletion",
+      danger: true,
+    },
+    verify: {
+      title: "Verify directly",
+      message: `Mark ${targetUser?.name} as verified without a verification request? Skip the ID check only for accounts you already trust. Verified accounts can Send and Withdraw from Gig Wallet and have no unverified earning limit. They get a "Verification Approved" notification.`,
+      label: "Verify",
+      danger: false,
+    },
+    unverify: {
+      title: "Remove verification",
+      message: `Remove the verification you gave ${targetUser?.name} directly? Their account goes back to unverified, and they can submit a verification request in the app.`,
+      label: "Remove verification",
       danger: true,
     },
     cancel_deletion: {
@@ -1805,6 +1926,9 @@ function UsersPageInner() {
                                 onUnban={() => openConfirm("unban", user)}
                                 onDelete={() => openConfirm("delete", user)}
                                 onCancelDeletion={() => openConfirm("cancel_deletion", user)}
+                                canVerify={canVerify}
+                                onVerify={() => openConfirm("verify", user)}
+                                onUnverify={() => openConfirm("unverify", user)}
                                 actionLoading={isTarget ? actionLoading : null}
                                 onViewGigs={() => {
                                   setGigsModalUser(user);
