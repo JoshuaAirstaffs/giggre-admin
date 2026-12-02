@@ -7,10 +7,12 @@ import {
   limit, startAfter, QueryDocumentSnapshot,
   DocumentData, getDoc
 } from 'firebase/firestore'
-import { db } from '@/lib/firebase'
+import { db, storage } from '@/lib/firebase'
+import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage'
 import './messagesStyle.css'
 import { useEffect, useState, useRef, useCallback } from 'react'
-import { CheckCheck } from 'lucide-react'
+import { CheckCheck, Paperclip } from 'lucide-react'
+import { toast } from '@/components/ui/Toaster'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -25,6 +27,51 @@ interface Message {
   hasSeenByAdmin: boolean
   createdAt: any
   pending?: boolean  // optimistic
+  // Attachment sent from the app's chat paperclip (screens/chat/chat.dart):
+  // `text` is only a fallback ("📷 Photo", "🎥 Video", "📎 name").
+  attachmentUrl?: string
+  attachmentType?: 'image' | 'video' | 'file'
+  attachmentName?: string
+  // Location message: `text` is a fallback, these are the spot.
+  location?: { latitude: number; longitude: number }
+  locationAddress?: string
+}
+
+/** Only real web links (a message is user data). */
+const safeUrl = (u?: string) => (typeof u === 'string' && /^https:\/\//i.test(u) ? u : null)
+
+/** A photo / video / file / location message, or null for a plain text one. */
+function MessageMedia({ msg }: { msg: Message }) {
+  const url = safeUrl(msg.attachmentUrl)
+  if (url && msg.attachmentType === 'image') {
+    return (
+      <a href={url} target="_blank" rel="noreferrer" className="messages-media" title="Open full size">
+        <img src={url} alt={msg.attachmentName || 'Photo'} />
+      </a>
+    )
+  }
+  if (url && msg.attachmentType === 'video') {
+    return <video className="messages-media" src={url} controls preload="metadata" />
+  }
+  if (url && msg.attachmentType === 'file') {
+    return (
+      <a href={url} target="_blank" rel="noreferrer" className="messages-file">
+        📎 {msg.attachmentName || 'File'}
+      </a>
+    )
+  }
+  if (msg.attachmentType && !url) {
+    return <p className="messages-media-pending">{msg.text} (still uploading)</p>
+  }
+  const loc = msg.location
+  if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) {
+    return (
+      <a href={`https://www.google.com/maps?q=${loc.latitude},${loc.longitude}`} target="_blank" rel="noreferrer" className="messages-file">
+        📍 {msg.locationAddress || `${loc.latitude.toFixed(5)}, ${loc.longitude.toFixed(5)}`}
+      </a>
+    )
+  }
+  return null
 }
 
 interface ChatRoom {
@@ -47,6 +94,23 @@ const MSGS_PAGE   = 20
 // `participants` array (support rooms use `userId`) — keep them out of support.
 const isSupportRoom = (d: QueryDocumentSnapshot<DocumentData>) =>
   !Array.isArray(d.data().participants)
+
+const roomTime = (r: ChatRoom): number => {
+  const t = r.lastMessageAt
+  if (!t) return 0
+  if (typeof t.toMillis === 'function') return t.toMillis()
+  const n = new Date(t).getTime()
+  return Number.isFinite(n) ? n : 0
+}
+
+// Admin attachments: same place, fields and limits as the app's chat
+// (chat_attachments/{roomId}/{ts}_{name}, 25 MB in storage.rules).
+const ATTACH_MAX_MB = 25
+const ATTACH_ACCEPT = 'image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip'
+const attachKind = (f: File): 'image' | 'video' | 'file' =>
+  f.type.startsWith('image/') ? 'image' : f.type.startsWith('video/') ? 'video' : 'file'
+const attachLabel = (kind: string, name: string) =>
+  kind === 'image' ? '📷 Photo' : kind === 'video' ? '🎥 Video' : `📎 ${name}`
 
 // ── Component ──────────────────────────────────────────────────────────────────
 const Messages = () => {
@@ -71,6 +135,8 @@ const Messages = () => {
   // ── Input state ──────────────────────────────────────────────────────────────
   const [message, setMessage] = useState('')
   const [sending, setSending] = useState(false)
+  const [uploading, setUploading] = useState(0)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   // ── Refs ─────────────────────────────────────────────────────────────────────
   const chatBodyRef  = useRef<HTMLDivElement>(null)
@@ -112,16 +178,32 @@ const Messages = () => {
       limit(ROOMS_PAGE)
     )
 
+    let first = true
     const unsub = onSnapshot(q, (snap) => {
       const docs = snap.docs
       const fetched: ChatRoom[] = docs.filter(isSupportRoom).map((d) => ({
         id: d.id,
-        ...(d.data() as Omit<ChatRoom, 'id'>),
+        // A reply's lastMessageAt is a pending server time at first; use the
+        // local estimate so the room sorts to the top right away.
+        ...(d.data({ serverTimestamps: 'estimate' }) as Omit<ChatRoom, 'id'>),
       }))
 
-      lastRoomDocRef.current = docs[docs.length - 1] ?? null
-      setHasMoreRooms(docs.length === ROOMS_PAGE)
-      setRooms(fetched)
+      if (first) {
+        // Paging cursor only comes from the first load; later snapshots (a
+        // reply, a new user message) must not reset it.
+        first = false
+        lastRoomDocRef.current = docs[docs.length - 1] ?? null
+        setHasMoreRooms(docs.length === ROOMS_PAGE)
+        setRooms(fetched)
+      } else {
+        // Merge into what's loaded instead of replacing it, so rooms loaded by
+        // scrolling stay put and the sidebar doesn't reload.
+        setRooms((prev) => {
+          const live = new Set(fetched.map((r) => r.id))
+          return [...fetched, ...prev.filter((r) => !live.has(r.id))]
+            .sort((a, b) => roomTime(b) - roomTime(a))
+        })
+      }
       setLoadingRooms(false)
 
       // Auto-select first room once
@@ -470,8 +552,81 @@ const Messages = () => {
     } catch (e) {
       console.error('Send error:', e)
       setMessages((prev) => prev.filter((m) => m.id !== tempId))
+      // Put the text back so it isn't lost, and say why it didn't send.
+      setMessage((cur) => cur || text)
+      const denied = (e as { code?: string })?.code === 'permission-denied'
+      toast.error(
+        "Reply not sent",
+        denied
+          ? "The database refused it (permission denied). Check that your admin account is active, and that the Firestore rules allow admins to post in chats."
+          : (e as Error)?.message ?? "Please try again."
+      )
     } finally {
       setSending(false)
+    }
+  }
+
+  // ── Send files ─────────────────────────────────────────────────────────────
+  const sendFiles = async (files: File[]) => {
+    const roomId = selectedRoomId
+    if (!roomId || files.length === 0) return
+    for (const file of files) {
+      if (file.size > ATTACH_MAX_MB * 1024 * 1024) {
+        toast.error('File too large', `${file.name} is over ${ATTACH_MAX_MB} MB.`)
+        continue
+      }
+      const kind = attachKind(file)
+      const text = attachLabel(kind, file.name)
+      const tempId = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+      setMessages((prev) => [...prev, {
+        id: tempId, text: `Uploading ${file.name}…`, senderId: 'support', name: 'Giggre Support',
+        isSupport: true, isAutoReply: false, hasSeen: false, hasSeenByAdmin: true,
+        createdAt: null, pending: true,
+      }])
+      setTimeout(() => scrollToBottom(true), 50)
+      setUploading((n) => n + 1)
+      try {
+        const safeName = file.name.replace(/[\\/#?\[\]*]/g, '_')
+        const fileRef = storageRef(storage, `chat_attachments/${roomId}/${Date.now()}_${safeName}`)
+        await uploadBytes(fileRef, file, { contentType: file.type || undefined })
+        const url = await getDownloadURL(fileRef)
+        const docRef = await addDoc(collection(db, 'chat_rooms', roomId, 'messages'), {
+          text,
+          senderId: 'support',
+          name: 'Giggre Support',
+          isSupport: true,
+          isAutoReply: false,
+          isDeleted: false,
+          hasSeen: false,
+          hasSeenByAdmin: true,
+          attachmentUrl: url,
+          attachmentType: kind,
+          attachmentName: file.name,
+          createdAt: serverTimestamp(),
+        })
+        await updateDoc(doc(db, 'chat_rooms', roomId), {
+          lastMessage: text,
+          lastMessageSender: 'Support',
+          lastMessageAt: serverTimestamp(),
+        })
+        setMessages((prev) => prev.map((m) => m.id === tempId
+          ? { ...m, id: docRef.id, text, attachmentUrl: url, attachmentType: kind, attachmentName: file.name, pending: false }
+          : m))
+      } catch (e) {
+        console.error('Attachment error:', e)
+        setMessages((prev) => prev.filter((m) => m.id !== tempId))
+        const code = (e as { code?: string })?.code ?? ''
+        toast.error(
+          `${file.name} not sent`,
+          code === 'storage/unauthorized'
+            ? 'Storage refused the upload. The storage rules must allow admins to upload chat attachments.'
+            : code === 'permission-denied'
+              ? 'The database refused the message (permission denied).'
+              : (e as Error)?.message ?? 'Please try again.'
+        )
+      } finally {
+        setUploading((n) => n - 1)
+      }
     }
   }
 
@@ -522,7 +677,11 @@ const Messages = () => {
               {room.isSupport && <span className="messages-badge">Support</span>}
               <p className="messages-room-name">{room.name || room.id}</p>
               <p className="messages-room-preview">
-                {room.lastMessageSender === 'You' ? `${room.name}: ` : ''}
+                {room.lastMessageSender === 'You'
+                  ? `${room.name}: `
+                  : room.lastMessageSender === 'Support'
+                    ? 'You: '
+                    : ''}
                 <span dangerouslySetInnerHTML={{ __html: room.lastMessage }} />
               </p>
             </div>
@@ -570,7 +729,7 @@ const Messages = () => {
                     {!msg.isSupport && (
                       <span className="messages-bubble-name">{msg.name}</span>
                     )}
-                    <p dangerouslySetInnerHTML={{ __html: msg.text }} />
+                    {MessageMedia({ msg }) ?? <p dangerouslySetInnerHTML={{ __html: msg.text }} />}
                     <span className="messages-time">
                       {msg.pending ? '...' : formatTime(msg.createdAt)}
                       {msg.hasSeen && !msg.pending && (
@@ -593,6 +752,27 @@ const Messages = () => {
               </div>
             ) : (
               <div className="messages-input-bar">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept={ATTACH_ACCEPT}
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? [])
+                    e.target.value = ''
+                    sendFiles(files)
+                  }}
+                />
+                <button
+                  type="button"
+                  className="messages-attach-btn"
+                  onClick={() => fileInputRef.current?.click()}
+                  title={`Attach a photo, video or file (up to ${ATTACH_MAX_MB} MB)`}
+                  aria-label="Attach file"
+                >
+                  {uploading > 0 ? <span className="messages-send-spinner" /> : <Paperclip size={18} />}
+                </button>
                 <input
                   type="text"
                   className="messages-input"
