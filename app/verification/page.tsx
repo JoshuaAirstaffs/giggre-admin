@@ -375,11 +375,13 @@ function DocViewerModal({ doc, onClose }: { doc: VerificationDocument | null; on
             </div>
           )}
           {type === "pdf" && (
+            // No `sandbox` here: Chrome / Brave refuse to show a PDF inside a
+            // sandboxed frame ("This page has been blocked"). The file is on
+            // Firebase Storage (another origin), so it can't reach this page anyway.
             <iframe
               src={doc.url}
               title={displayName}
-              sandbox="allow-scripts allow-same-origin"
-              style={{ width: "100%", height: "75vh", border: "none" }}
+              style={{ width: "100%", height: "75vh", border: "none", background: "#fff" }}
             />
           )}
           {type === "other" && (
