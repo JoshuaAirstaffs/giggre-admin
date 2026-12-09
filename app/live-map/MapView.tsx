@@ -152,9 +152,14 @@ function ClusteredMarkers<T extends { id: string; lat: number; lng: number }>({
   const clusterClickRef = useRef(onClusterClick);
   clusterClickRef.current = onClusterClick;
 
-  const clusterer = useMemo(() => {
-    if (!map) return null;
-    return new MarkerClusterer({
+  // Created in an effect (not useMemo) so its cleanup is always paired with a
+  // fresh clusterer: React re-runs effects (dev Strict Mode, the map remounting
+  // on a theme switch), and a memoised clusterer stayed detached from the map
+  // after the first cleanup, so no clusters were drawn.
+  const [clusterer, setClusterer] = useState<MarkerClusterer | null>(null);
+  useEffect(() => {
+    if (!map) return;
+    const c = new MarkerClusterer({
       map,
       algorithm: new SuperClusterAlgorithm({ radius, maxZoom: 18 }),
       renderer: {
@@ -174,12 +179,13 @@ function ClusteredMarkers<T extends { id: string; lat: number; lng: number }>({
         if (cluster.bounds) m.fitBounds(cluster.bounds, 48);
       },
     });
+    setClusterer(c);
+    return () => {
+      c.clearMarkers();
+      c.setMap(null);
+      setClusterer(null);
+    };
   }, [map, theme, ringColor, radius]);
-
-  useEffect(() => () => {
-    clusterer?.clearMarkers();
-    clusterer?.setMap(null);
-  }, [clusterer]);
 
   useEffect(() => {
     if (!clusterer) return;
