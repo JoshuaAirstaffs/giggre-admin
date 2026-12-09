@@ -122,6 +122,8 @@ interface AppUser {
   isVerified: string | null;
   /** Verified by an admin from this page, without a verification request (see handleVerify). */
   verifiedDirectly: boolean;
+  /** App version on the user's phone (users/{uid}.app, saved by the app since its version reporter); null = not reported (older app). */
+  app: { version: string; build: number; platform: string; os: string; updatedAt: Timestamp | null } | null;
   // Additional stats
   quickGigDailyDeclineCount: number;
   quickGigTotalDeclines: number;
@@ -228,9 +230,44 @@ function toUser(id: string, d: Record<string, any>): AppUser {
     ban_reason:  typeof d.ban_reason === "string" ? d.ban_reason : null,
     isVerified:  typeof d.isVerified === "string" ? d.isVerified : null,
     verifiedDirectly: !!d.verifiedDirectly && d.isVerified === "verified",
+    app: d.app && typeof d.app.version === "string" && d.app.version
+      ? {
+          version: d.app.version,
+          build: typeof d.app.build === "number" ? d.app.build : 0,
+          platform: typeof d.app.platform === "string" ? d.app.platform : "",
+          os: typeof d.app.os === "string" ? d.app.os : "",
+          updatedAt: d.app.updatedAt instanceof Timestamp ? d.app.updatedAt : null,
+        }
+      : null,
     isDeleted:   d.isDeleted   ?? false,
     deletedAt:   d.deletedAt instanceof Timestamp ? d.deletedAt : null,
   };
+}
+
+// ─── App version ──────────────────────────────────────────────────────────────
+
+/** Newest first: "3.0.12" before "3.0.9". */
+function compareVersions(a: string, b: string) {
+  const pa = a.split(".").map((n) => parseInt(n, 10) || 0), pb = b.split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pb[i] ?? 0) - (pa[i] ?? 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+const PLATFORM_LABEL: Record<string, string> = { android: "Android", ios: "iPhone" };
+
+function AppVersionCell({ app }: { app: AppUser["app"] }) {
+  if (!app) return <span className="up-sub" title="This user's app hasn't reported its version (an app older than the version reporter, or they haven't opened it since)">Not reported</span>;
+  return (
+    <div title={app.updatedAt ? `Reported ${app.updatedAt.toDate().toLocaleString()}` : undefined}>
+      <div style={{ fontFamily: "monospace", fontSize: "0.8rem", fontWeight: 600 }}>
+        {app.version}{app.build ? <span style={{ color: "var(--text-muted)", fontWeight: 400 }}> ({app.build})</span> : null}
+      </div>
+      <div className="up-sub">{app.os || PLATFORM_LABEL[app.platform] || app.platform}</div>
+    </div>
+  );
 }
 
 // ─── Skeleton ─────────────────────────────────────────────────────────────────
@@ -244,7 +281,7 @@ function TableSkeleton() {
       `}</style>
       {Array.from({ length: 8 }).map((_, i) => (
         <tr key={i} style={{ borderBottom: "1px solid var(--border-muted)" }}>
-          {[140, 180, 100, 70, 130, 55].map((w, j) => (
+          {[140, 180, 100, 70, 130, 55, 70].map((w, j) => (
             <td key={j} style={{ padding: "13px 14px" }}>
               <div className="sk" style={{ height: 13, width: w, opacity: 1 - i * 0.09 }} />
             </td>
@@ -701,6 +738,8 @@ function UsersPageInner() {
   const [actionLoading, setActionLoading]   = useState<string | null>(null);
   const [suspendModalOpen, setSuspendModalOpen] = useState(false);
   const [statusFilter, setStatusFilter]         = useState<StatusFilter>("all");
+  /** App version filter: "all", "none" (not reported) or a version like "3.0.12". */
+  const [versionFilter, setVersionFilter]       = useState("all");
   const [newUsersOnly, setNewUsersOnly]         = useState(false);
   const [copiedKey, setCopiedKey]               = useState<string | null>(null);
   const [banReason, setBanReason]               = useState("");
@@ -1362,6 +1401,18 @@ function UsersPageInner() {
     [users, sevenDaysAgo]
   );
 
+  /** Active users per app version, newest version first (for the filter). */
+  const versionCounts = useMemo(() => {
+    const m = new globalThis.Map<string, number>();
+    let none = 0;
+    for (const u of users) {
+      if (u.isDeleted) continue;
+      if (u.app) m.set(u.app.version, (m.get(u.app.version) ?? 0) + 1);
+      else none++;
+    }
+    return { versions: [...m].sort((a, b) => compareVersions(a[0], b[0])), none };
+  }, [users]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     let list = activeTab === "inactive"
@@ -1398,6 +1449,10 @@ function UsersPageInner() {
           }
           return true;
         });
+      }
+
+      if (versionFilter !== "all") {
+        list = list.filter((u) => (versionFilter === "none" ? !u.app : u.app?.version === versionFilter));
       }
 
       if (statusFilter !== "all") {
@@ -1437,7 +1492,7 @@ function UsersPageInner() {
       });
     }
     return list;
-  }, [users, search, sortField, sortDir, statusFilter, newUsersOnly, sevenDaysAgo, joinedFrom, joinedTo, activeTab]);
+  }, [users, search, sortField, sortDir, statusFilter, versionFilter, newUsersOnly, sevenDaysAgo, joinedFrom, joinedTo, activeTab]);
 
   // ── Pagination ────────────────────────────────────────────────────────────
   const totalPages  = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
@@ -1447,7 +1502,7 @@ function UsersPageInner() {
   const deletedUsers = users.filter((u) => u.isDeleted);
   const onlineCount  = activeUsers.filter((u) => u.isOnline).length;
 
-  const COL_SPAN = 7;
+  const COL_SPAN = 8;
 
   // ── Confirm dialog content ────────────────────────────────────────────────
   const confirmConfig: Record<
@@ -1704,6 +1759,22 @@ function UsersPageInner() {
                   <span className="up-filter-count">{newUsersCount}</span>
                 </button>
                 <div style={{ width: 1, height: 18, background: "var(--border)", margin: "0 4px", flexShrink: 0 }} />
+                <label style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                  <span style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 600, whiteSpace: "nowrap" }}>App:</span>
+                  <select
+                    className={`up-filter-btn${versionFilter !== "all" ? " active" : ""}`}
+                    value={versionFilter}
+                    onChange={(e) => { setVersionFilter(e.target.value); setPage(1); }}
+                    aria-label="App version"
+                  >
+                    <option value="all">All versions</option>
+                    {versionCounts.versions.map(([v, n]) => (
+                      <option key={v} value={v}>{v} ({n} {n === 1 ? "user" : "users"}){v === versionCounts.versions[0]?.[0] ? " · newest" : ""}</option>
+                    ))}
+                    <option value="none">Not reported ({versionCounts.none})</option>
+                  </select>
+                </label>
+                <div style={{ width: 1, height: 18, background: "var(--border)", margin: "0 4px", flexShrink: 0 }} />
                 <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
                   <span style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 600, whiteSpace: "nowrap" }}>Joined:</span>
                   <input
@@ -1819,6 +1890,7 @@ function UsersPageInner() {
                       <th>Joined</th>
                       <th>Date Verified</th>
                       <th>Status</th>
+                      <th>App</th>
                       <th style={{ width: 40 }} />
                     </tr>
                   </thead>
@@ -1901,6 +1973,7 @@ function UsersPageInner() {
                               <td>
                                 {statusBadge}
                               </td>
+                              <td><AppVersionCell app={user.app} /></td>
                               <td onClick={(e) => e.stopPropagation()}>
                                 <button
                                   className={`expand-btn${isOpen ? " open" : ""}`}
