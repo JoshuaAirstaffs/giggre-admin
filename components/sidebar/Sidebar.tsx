@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -185,20 +186,11 @@ export default function Sidebar({ collapsed, onToggle, user }: SidebarProps) {
           flex-shrink: 0;
         }
         .sb-logo-mark {
-          width: 32px; height: 32px;
-          background: linear-gradient(135deg, var(--blue) 0%, var(--orange) 100%);
-          border-radius: 8px;
-          display: flex; align-items: center; justify-content: center;
-          font-family: 'Space Mono', monospace;
-          font-size: 14px; font-weight: 700; color: white; flex-shrink: 0;
+          width: 32px; height: 32px; border-radius: 8px;
+          object-fit: cover; flex-shrink: 0; display: block;
         }
         .sb-logo-text { overflow: hidden; white-space: nowrap; }
-        .sb-logo-text h2 {
-          font-family: 'Space Mono', monospace;
-          font-size: 16px; font-weight: 700; line-height: 1.2;
-        }
-        .sb-logo-text h2 .b { color: var(--blue); }
-        .sb-logo-text h2 .o { color: var(--orange); }
+        .sb-logo-word { display: block; width: 96px; height: auto; }
         .sb-logo-text p {
           font-size: 9px; font-weight: 700; letter-spacing: 1.8px;
           text-transform: uppercase; color: var(--text-muted); margin-top: 1px;
@@ -261,10 +253,11 @@ export default function Sidebar({ collapsed, onToggle, user }: SidebarProps) {
       `}</style>
 
       <div className="sb-header">
-        <div className="sb-logo-mark">G</div>
-        {!collapsed && (
+        {collapsed ? (
+          <Image className="sb-logo-mark" src="/icon.png" alt="Giggre" width={32} height={32} unoptimized priority />
+        ) : (
           <div className="sb-logo-text">
-            <h2><span className="b">Gigg</span><span className="o">re</span></h2>
+            <Image className="sb-logo-word" src="/images/logo.png" alt="Giggre" width={96} height={44} unoptimized priority />
             <p>Admin Console</p>
           </div>
         )}
