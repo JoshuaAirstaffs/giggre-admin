@@ -26,6 +26,7 @@ import { callRow } from "./bulkUi";
 import { hostsFromFound, toRow } from "./genHosts";
 import { RECOMMENDED_GAP_M, SIM_SCHEDULE, inPolygon, polygonBounds, polygonKm2, recommendedGigs, useMapArea, type MapPin } from "./mapArea";
 import { HAS_GOOGLE_KEY, osmAddressesAt, osmAreaBounds, osmStreetPlaces } from "./osmFallback";
+import { simZone, toZone } from "./simEngine";
 
 const MAX_GEN = 1000;
 /** Gigs posted at the same time (never two for one host at once). */
@@ -206,6 +207,8 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
     try {
       if (!count) throw new Error("Enter how many gigs to make.");
       let list = generateGigs(Math.min(MAX_GEN, Math.max(1, count)), located, skills ?? [], { ...(mapCtx ? SIM_SCHEDULE : { flexiblePct, daysAhead }), tagalogPct: country === "PH" ? tagalogPct : 0 });
+      // On the map page (gig simulations) the times (7 am–6 pm) are in the area's country, whatever this computer's clock.
+      if (mapCtx) for (const g of list) if (g.scheduledAt != null) g.scheduledAt = toZone(g.scheduledAt, simZone(country));
 
       // Real places: each gig gets a random real street address in the
       // chosen province / state, at least 500 m from every other gig.
@@ -342,7 +345,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
     if (busy || !toPost.length) return;
     stopRef.current = false;
     const batchId = `gen_${Date.now()}`;
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const timeZone = mapCtx ? simZone(country) : Intl.DateTimeFormat().resolvedOptions().timeZone;
     const list = [...toPost];
     let posted = 0, failed = 0, dups = 0;
     const postedIds: string[] = [];
