@@ -9,7 +9,7 @@ import { APIProvider, AdvancedMarker, ColorScheme, Map, useMap } from "@vis.gl/r
 import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
-import { MAX_HANDLES, circleToPolygon, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
+import { MAX_HANDLES, PIN_LOOK, circleToPolygon, pinText, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState } from "./mapArea";
 import { distanceM } from "@/lib/genGigs";
 import OsmMap from "./OsmMap";
 
@@ -121,8 +121,19 @@ export default function BulkMap() {
   const [mode, setMode] = useState<DrawMode>("circle");
   const [circle, setCircle] = useState<CircleDraft | null>(null);
   const addPoint = useRef((p: LatLng) => setDraft((d) => [...d, p])).current;
-  const gigs = ctx?.gigs;
-  const pins = useMemo(() => (gigs ?? []).filter((g) => g.lat || g.lng), [gigs]);
+  // The batch's pins, plus posted gigs from earlier batches (the batch's own status wins).
+  const batch = ctx?.pins;
+  const posted = ctx?.posted;
+  const pins = useMemo(() => {
+    const m = new globalThis.Map<string, MapPin>(posted);
+    for (const p of batch ?? []) m.set(p.id, p);
+    return [...m.values()];
+  }, [batch, posted]);
+  const counts = useMemo(() => {
+    const c: Partial<Record<PinState, number>> = {};
+    for (const p of pins) c[p.state] = (c[p.state] ?? 0) + 1;
+    return c;
+  }, [pins]);
   if (!ctx) return null;
   const { country, setCountry, area, setArea } = ctx;
 
@@ -158,6 +169,10 @@ export default function BulkMap() {
         .bm-btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
         .bm-note { font-size: 11.5px; color: var(--text-secondary); line-height: 1.45; margin: 0; }
         .bm-pin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); }
+        .bm-legend { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--text-secondary); border-top: 1px solid var(--border); padding-top: 8px; }
+        .bm-legend span { display: inline-flex; align-items: center; gap: 6px; }
+        .bm-legend i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); display: inline-block; }
+        .bm-link { align-self: flex-start; font: inherit; font-size: 11.5px; color: var(--blue); background: none; border: 0; padding: 0; cursor: pointer; margin-top: 2px; }
         .bm-nokey { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--text-secondary); font-size: 13px; background: var(--bg-elevated); }
       `}</style>
 
@@ -178,8 +193,8 @@ export default function BulkMap() {
             <CountryView country={country} />
             <AreaLayer drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} />
             {pins.map((g) => (
-              <AdvancedMarker key={g.id} position={{ lat: g.lat, lng: g.lng }} title={`${g.title} · ${g.hostName || g.hostEmail}`}>
-                <div className="bm-pin" style={{ background: g.lang === "tl" ? "#16a34a" : "#2563eb" }} />
+              <AdvancedMarker key={g.id} position={{ lat: g.lat, lng: g.lng }} title={pinText(g)} zIndex={g.state === "posted" ? 2 : 1}>
+                <div className="bm-pin" style={{ background: PIN_LOOK[g.state].color, width: g.state === "posted" ? 14 : 10, height: g.state === "posted" ? 14 : 10 }} />
               </AdvancedMarker>
             ))}
           </Map>
@@ -231,7 +246,14 @@ export default function BulkMap() {
           </>
         )}
         {!API_KEY && <p className="bm-note" style={{ color: "var(--amber, #d97706)" }}>Test map (OpenStreetMap): no Google Maps key here. With the key it's Google Maps.</p>}
-        {pins.length > 0 && <p className="bm-note">{pins.length.toLocaleString()} generated gigs on the map.</p>}
+        {pins.length > 0 && (
+          <div className="bm-legend">
+            {(Object.keys(PIN_LOOK) as PinState[]).filter((s) => counts[s]).map((s) => (
+              <span key={s}><i style={{ background: PIN_LOOK[s].color }} /> {PIN_LOOK[s].label}: <b>{counts[s]!.toLocaleString()}</b></span>
+            ))}
+            {!!posted?.size && <button type="button" className="bm-link" onClick={() => ctx.clearPosted()}>Hide earlier posted pins</button>}
+          </div>
+        )}
       </div>
     </div>
   );

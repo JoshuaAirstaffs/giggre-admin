@@ -23,7 +23,7 @@ import { AREA_WORD, GEN_COUNTRIES, areasOf, placeInArea, type GenCountry } from 
 import { distanceM, generateGigs, minPay, takenKey, usableSkills, type GenGig, type GenHost } from "@/lib/genGigs";
 import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import { callRow } from "./bulkUi";
-import { inPolygon, polygonBounds, polygonKm2, useMapArea } from "./mapArea";
+import { inPolygon, polygonBounds, polygonKm2, useMapArea, type MapPin } from "./mapArea";
 import { HAS_GOOGLE_KEY, osmAddressesAt, osmAreaBounds } from "./osmFallback";
 
 const MAX_GEN = 1000;
@@ -135,8 +135,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
   // Keep the province / state valid when the map switches country.
   useEffect(() => { if (!areasOf(country).includes(area)) setArea(areasOf(country)[0]); }, [country]); // eslint-disable-line react-hooks/exhaustive-deps
   const [gigs, setGigs] = useState<GenGig[]>([]);
-  // Show the generated gigs as pins on the map.
-  useEffect(() => { mapCtx?.setGigs(gigs); }, [gigs]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const [status, setStatus] = useState<Map<string, St>>(new Map());
   const [photos, setPhotos] = useState<Map<string, Photo[]>>(new Map());
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -303,6 +302,19 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
 
   // ── Post ─────────────────────────────────────────────────────────────────
   const setSt = (id: string, st: St) => setStatus((m) => new Map(m).set(id, st));
+
+  // ── Map pins: the batch with each gig's status; posted ones stay on the map ──
+  const pinOf = (g: GenGig, st?: St): MapPin => ({
+    id: g.id, lat: g.lat, lng: g.lng, title: g.title, host: g.hostName || g.hostEmail, address: g.address,
+    state: st?.state ?? "ready",
+    gigId: st?.state === "posted" ? st.gigId : undefined,
+    note: st?.state === "failed" ? st.errors[0] : st?.state === "duplicate" ? st.message : undefined,
+  });
+  useEffect(() => {
+    if (!mapCtx) return;
+    mapCtx.setPins(gigs.filter((g) => g.lat || g.lng).map((g) => pinOf(g, status.get(g.id))));
+    for (const g of gigs) { const st = status.get(g.id); if (st?.state === "posted" && !mapCtx.posted.has(g.id)) mapCtx.addPosted(pinOf(g, st)); }
+  }, [gigs, status]); // eslint-disable-line react-hooks/exhaustive-deps
   const toPost = gigs.filter((g) => status.get(g.id)?.state === "ready" || status.get(g.id)?.state === "failed");
 
   const post = async () => {

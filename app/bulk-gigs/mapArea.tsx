@@ -6,9 +6,24 @@
 
 import { createContext, useContext, useState, type ReactNode } from "react";
 import type { GenCountry } from "@/lib/genAreas";
-import type { GenGig } from "@/lib/genGigs";
 
 export interface LatLng { lat: number; lng: number }
+
+/** A gig on the map: the generated batch, plus every gig posted from this page. */
+export type PinState = "ready" | "posting" | "posted" | "duplicate" | "failed";
+export interface MapPin { id: string; lat: number; lng: number; title: string; host: string; address: string; state: PinState; gigId?: string; note?: string }
+
+export const PIN_LOOK: Record<PinState, { color: string; label: string }> = {
+  ready: { color: "#94a3b8", label: "Generated, not posted" },
+  posting: { color: "#f59e0b", label: "Posting" },
+  posted: { color: "#16a34a", label: "Posted" },
+  duplicate: { color: "#f97316", label: "Already posted" },
+  failed: { color: "#dc2626", label: "Failed" },
+};
+
+/** Tooltip text for a pin. */
+export const pinText = (p: MapPin) =>
+  `${p.title}\n${p.host}\n${p.address}\n${PIN_LOOK[p.state].label}${p.gigId ? ` · Gig ID ${p.gigId}` : ""}${p.note ? ` · ${p.note}` : ""}`;
 
 interface MapAreaValue {
   country: GenCountry;
@@ -16,8 +31,13 @@ interface MapAreaValue {
   /** The polygon drawn on the map, or null (then a province / state is used). */
   area: LatLng[] | null;
   setArea: (a: LatLng[] | null) => void;
-  gigs: GenGig[];
-  setGigs: (g: GenGig[]) => void;
+  /** The current generated batch, with each gig's status. */
+  pins: MapPin[];
+  setPins: (p: MapPin[]) => void;
+  /** Gigs posted from this page (kept when generating again), by pin id. */
+  posted: Map<string, MapPin>;
+  addPosted: (p: MapPin) => void;
+  clearPosted: () => void;
 }
 
 const Ctx = createContext<MapAreaValue | null>(null);
@@ -25,8 +45,11 @@ const Ctx = createContext<MapAreaValue | null>(null);
 export function MapAreaProvider({ children }: { children: ReactNode }) {
   const [country, setCountry] = useState<GenCountry>("PH");
   const [area, setArea] = useState<LatLng[] | null>(null);
-  const [gigs, setGigs] = useState<GenGig[]>([]);
-  return <Ctx.Provider value={{ country, setCountry, area, setArea, gigs, setGigs }}>{children}</Ctx.Provider>;
+  const [pins, setPins] = useState<MapPin[]>([]);
+  const [posted, setPosted] = useState<Map<string, MapPin>>(new Map());
+  const addPosted = (p: MapPin) => setPosted((m) => new Map(m).set(p.id, p));
+  const clearPosted = () => setPosted(new Map());
+  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted }}>{children}</Ctx.Provider>;
 }
 
 /** Null outside the map page, so the panels still work on their own. */

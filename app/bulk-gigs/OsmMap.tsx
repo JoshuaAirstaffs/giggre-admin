@@ -6,8 +6,7 @@
 // finished area to adjust it, generated gigs as pins.
 
 import { useEffect, useRef, useState } from "react";
-import type { GenGig } from "@/lib/genGigs";
-import { MAX_HANDLES, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
+import { MAX_HANDLES, PIN_LOOK, pinText, type MapPin, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
 import { loadLeaflet } from "./osmFallback";
 
 const AREA_COLOR = "#2563eb";
@@ -22,7 +21,7 @@ interface Props {
   onAddPoint: (p: LatLng) => void;
   area: LatLng[] | null;
   setArea: (a: LatLng[] | null) => void;
-  pins: GenGig[];
+  pins: MapPin[];
 }
 
 export default function OsmMap({ view, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins }: Props) {
@@ -126,8 +125,8 @@ export default function OsmMap({ view, drawing, mode, draft, onAddPoint, circle,
     if (!map || !L) return;
     layers.current.pins?.remove();
     layers.current.pins = L.layerGroup(pins.map((g) =>
-      L.circleMarker([g.lat, g.lng], { radius: 5, weight: 2, color: "#fff", fillColor: g.lang === "tl" ? "#16a34a" : "#2563eb", fillOpacity: 1 })
-        .bindTooltip(`${g.title} · ${g.hostName || g.hostEmail}`),
+      L.circleMarker([g.lat, g.lng], { radius: g.state === "posted" ? 7 : 5, weight: 2, color: "#fff", fillColor: PIN_LOOK[g.state].color, fillOpacity: 1 })
+        .bindTooltip(pinText(g).replace(/\n/g, "<br>")),
     )).addTo(map);
   }, [L, pins]);
 
