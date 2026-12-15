@@ -298,12 +298,12 @@ export default function BulkMap() {
         <div className="bm-legend">
           <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
             <input type="checkbox" checked={showUsers} onChange={(e) => setShowUsers(e.target.checked)} />
-            <i style={{ background: USER_COLOR, borderRadius: 3 }} /> Show online users
+            <i style={{ background: USER_COLOR, borderRadius: 3 }} /> Show online gigworkers
           </label>
           {showUsers && (
             <span>
               {online.loading ? "Loading…" : online.error ? <span style={{ color: "var(--red)" }}>{online.error}</span>
-                : <>{online.users.length.toLocaleString()} online with a location{usersInArea != null && <> · <b>{usersInArea.toLocaleString()}</b> inside the area</>}</>}
+                : <>{online.users.length.toLocaleString()} gigworkers online with a location{usersInArea != null && <> · <b>{usersInArea.toLocaleString()}</b> inside the area</>}</>}
             </span>
           )}
         </div>
@@ -368,7 +368,7 @@ export default function BulkMap() {
             <SimAreasLayer areas={ctx.simAreas} skip={ctx.activeSimId} drawing={drawing} onPick={ctx.pickSim} />
             <AreaLayer drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} />
             {online.users.map((u) => (
-              <AdvancedMarker key={`u_${u.id}`} position={{ lat: u.lat, lng: u.lng }} title={`Online: ${u.name || u.email}`} zIndex={0}>
+              <AdvancedMarker key={`u_${u.id}`} position={{ lat: u.lat, lng: u.lng }} title={`Online gigworker: ${u.name || u.email}`} zIndex={0}>
                 <div className="bm-pin" style={{ background: USER_COLOR, borderRadius: 3 }} />
               </AdvancedMarker>
             ))}

@@ -152,7 +152,7 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     layers.current.users?.remove();
     layers.current.users = L.layerGroup(users.map((u) =>
       L.circleMarker([u.lat, u.lng], { radius: 4, weight: 1, color: "#fff", fillColor: userColor, fillOpacity: 0.9 })
-        .bindTooltip(textEl(`Online: ${u.name || u.email}`)),
+        .bindTooltip(textEl(`Online gigworker: ${u.name || u.email}`)),
     )).addTo(map);
     layers.current.pins?.bringToFront?.();
   }, [L, users, userColor]);

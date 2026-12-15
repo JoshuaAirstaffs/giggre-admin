@@ -1,0 +1,81 @@
+// Gig simulations, 24/7: a scheduler (GitHub Actions, see
+// .github/workflows/gig-simulations.yml) calls this every few minutes, and
+// every running simulation that is due makes one change, with nobody signed
+// in and no page open. Same steps as the page (app/bulk-gigs/simEngine.ts),
+// through the same Bulk Open Gigs routes, called in-process as
+// "System (Simulation)" (system.ts).
+//
+//   GET or POST, Authorization: Bearer <SIM_TICK_SECRET or CRON_SECRET>
+//     → { ran: [{ id, name, change }], waiting, errors }
+//
+// Without a secret configured it only answers in local development.
+
+import { NextRequest, NextResponse } from "next/server";
+import { skillsByName } from "@/lib/bulkGigs.server";
+import { setSimServer, simApi, tick } from "@/app/bulk-gigs/simEngine";
+import { POST as bulkPost } from "@/app/api/admin/bulk-gigs/route";
+import { POST as hostGigsPost } from "@/app/api/admin/bulk-gigs/host-gigs/route";
+import { POST as placesPost } from "@/app/api/admin/bulk-gigs/places/route";
+import { POST as simsPost } from "@/app/api/admin/bulk-gigs/simulations/route";
+import { configuredSecret, systemSecret } from "../system";
+
+export const maxDuration = 60;
+/** Stop starting new simulations after this long (the rest go next call, most overdue first). */
+const BUDGET_MS = 40_000;
+
+const ROUTES: Record<string, (req: NextRequest) => Promise<Response | undefined>> = {
+  "/api/admin/bulk-gigs": bulkPost,
+  "/api/admin/bulk-gigs/host-gigs": hostGigsPost,
+  "/api/admin/bulk-gigs/places": placesPost,
+  "/api/admin/bulk-gigs/simulations": simsPost,
+};
+
+setSimServer({
+  // In-process calls to the routes above, as System.
+  send: async (url, body) => {
+    const handler = ROUTES[url];
+    if (!handler) throw new Error(`The simulation runner can't call ${url}.`);
+    const req = new NextRequest(new URL(url, "http://simulation.local"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `System ${systemSecret()}` },
+      body: JSON.stringify(body),
+    });
+    const res = await handler(req);
+    if (!res) return { ok: false, status: 500, data: { error: `${url} gave no answer.` } };
+    return { ok: res.ok, status: res.status, data: await res.json().catch(() => ({})) };
+  },
+  skills: async () => [...(await skillsByName()).values()].sort((a, b) => a.localeCompare(b)),
+  // Gig times (7 am–6 pm) in the simulation's own country.
+  timeZone: (country) => (country === "PH" ? "Asia/Manila" : "America/Chicago"),
+});
+
+async function run(req: NextRequest) {
+  const secret = configuredSecret();
+  if (secret ? req.headers.get("Authorization") !== `Bearer ${secret}` : process.env.NODE_ENV !== "development") {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const started = Date.now();
+  const sims = await simApi.list();
+  const now = Date.now();
+  const due = sims
+    .filter((s) => s.running && (!s.lastTickAt || now - s.lastTickAt >= s.settings.everyMin * 60_000 - 5_000))
+    .sort((a, b) => (a.lastTickAt ?? 0) + a.settings.everyMin * 60_000 - ((b.lastTickAt ?? 0) + b.settings.everyMin * 60_000));
+
+  const ran: { id: string; name: string; change: string }[] = [];
+  const errors: { id: string; name: string; error: string }[] = [];
+  let i = 0;
+  for (; i < due.length && Date.now() - started < BUDGET_MS; i++) {
+    const s = due[i];
+    try {
+      const change = await tick(s);
+      if (change != null) ran.push({ id: s.id, name: s.name, change });
+    } catch (e: any) {
+      errors.push({ id: s.id, name: s.name, error: String(e?.message ?? e) });
+    }
+  }
+  return NextResponse.json({ ran, waiting: due.length - i, errors });
+}
+
+export const GET = run;
+export const POST = run;

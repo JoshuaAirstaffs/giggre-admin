@@ -9,14 +9,18 @@
 //   POST { action: "addGigs" | "removeGigs", id, gigIds } → { sim }
 //   POST { action: "delete", id }                   → { ok }   (the gigs stay; delete them first if wanted)
 //   POST { action: "gigs", id }                     → { gigs } (live state of the simulation's gigs)
+//   POST { action: "claim", id }                    → { claimed } (a running simulation that is due is
+//                                                     taken for one change, so the page and the server
+//                                                     runner never make the same change twice)
 //   POST { action: "expire", id }                   → { sim, expired } (dated gigs whose time is over and
 //                                                     nobody took: status "expired", like lib/runExpiry.ts)
 //
 // The gigs themselves are created and deleted through the existing Bulk Open
 // Gigs routes (/api/admin/bulk-gigs, host-gigs "delete"), with their checks.
 import { NextRequest, NextResponse } from "next/server";
-import { FieldValue } from "firebase-admin/firestore";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
+import { SYSTEM_ACTOR, isSystemCall } from "./system";
 
 const COL = "gig_simulations";
 const MAX_POINTS = 200;
@@ -77,6 +81,8 @@ function endsAtOf(g: FirebaseFirestore.DocumentData): number | null {
 }
 
 async function authorize(req: NextRequest) {
+  // The server's simulation runner (tick) comes as System (system.ts).
+  if (isSystemCall(req)) return SYSTEM_ACTOR;
   const authHeader = req.headers.get("Authorization");
   if (!authHeader?.startsWith("Bearer ")) return { error: NextResponse.json({ error: "Unauthenticated" }, { status: 401 }) };
   const decoded = await adminAuth.verifyIdToken(authHeader.split("Bearer ")[1]);
@@ -206,6 +212,19 @@ export async function POST(req: NextRequest) {
     if (action === "delete") {
       await doc.delete();
       return NextResponse.json({ ok: true });
+    }
+
+    if (action === "claim") {
+      const claimed = await adminDb.runTransaction(async (tx) => {
+        const cur = await tx.get(doc);
+        if (!cur.exists) return false;
+        const sim = toSim(cur.id, cur.data()!);
+        // A few seconds early is fine (the scheduler and the page don't tick exactly on time).
+        const due = sim.running && (!sim.lastTickAt || Date.now() - sim.lastTickAt >= sim.settings.everyMin * 60_000 - 5_000);
+        if (due) tx.update(doc, { lastTickAt: Timestamp.now() });
+        return due;
+      });
+      return NextResponse.json({ claimed });
     }
 
     if (action === "expire") {

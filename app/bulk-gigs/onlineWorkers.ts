@@ -33,7 +33,9 @@ export function useOnlineUsers(enabled: boolean): { users: OnlineUser[]; error: 
       (snap) => {
         const now = Date.now();
         setUsers(snap.docs.flatMap((d) => {
-          const u = d.data() as { name?: string; email?: string; location?: unknown; isBanned?: boolean; isDeleted?: boolean; suspended_until?: Timestamp | null };
+          const u = d.data() as { name?: string; email?: string; role?: string; location?: unknown; isBanned?: boolean; isDeleted?: boolean; suspended_until?: Timestamp | null };
+          // Gigworkers only: users in worker mode (role "worker"), the ones browsing gigs.
+          if (u.role !== "worker") return [];
           if (u.isBanned || u.isDeleted) return [];
           if (u.suspended_until && typeof u.suspended_until.toMillis === "function" && u.suspended_until.toMillis() > now) return [];
           const at = latLngOf(u.location);

@@ -23,6 +23,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { distanceM } from "@/lib/genGigs";
+import { SYSTEM_ACTOR, isSystemCall } from "@/app/api/admin/bulk-gigs/simulations/system";
 
 export const maxDuration = 30;
 
@@ -50,6 +51,8 @@ const MAX_SEARCHES = 8;
 const PLUS_CODE = /^[23456789CFGHJMPQRVWX]{2,8}\+[23456789CFGHJMPQRVWX]{0,3}[,\s]*/i;
 
 async function authorize(req: NextRequest) {
+  // The gig simulation runner comes as System (simulations/system.ts).
+  if (isSystemCall(req)) return { uid: SYSTEM_ACTOR.uid };
   const authHeader = req.headers.get("Authorization");
   if (!authHeader?.startsWith("Bearer ")) return { error: NextResponse.json({ error: "Unauthenticated" }, { status: 401 }) };
   const decoded = await adminAuth.verifyIdToken(authHeader.split("Bearer ")[1]);

@@ -17,6 +17,7 @@ import { GeoPoint, Timestamp } from "firebase-admin/firestore";
 import { createHash } from "node:crypto";
 import type { BulkGigRow, BulkGigPreview, ResolvedLocation } from "@/lib/bulkGigs";
 import { findHost } from "@/lib/findHost.server";
+import { SYSTEM_ACTOR, isSystemCall } from "@/app/api/admin/bulk-gigs/simulations/system";
 import { EXPERIENCE, hasBlockedTerm, resolveLocation, skillsByName, suggestLocations, unverifiedLimitError } from "@/lib/bulkGigs.server";
 
 export const maxDuration = 30;
@@ -30,11 +31,13 @@ const MAX_PICTURES = 5;
 export async function POST(req: NextRequest) {
   try {
     const authHeader = req.headers.get("Authorization");
-    if (!authHeader?.startsWith("Bearer ")) {
+    // The gig simulation runner posts as System (simulations/system.ts).
+    const system = isSystemCall(req);
+    if (!system && !authHeader?.startsWith("Bearer ")) {
       return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
     }
-    const decoded = await adminAuth.verifyIdToken(authHeader.split("Bearer ")[1]);
-    const admin = (await adminDb.doc(`admins/${decoded.uid}`).get()).data();
+    const decoded = system ? { uid: SYSTEM_ACTOR.uid } : await adminAuth.verifyIdToken(authHeader!.split("Bearer ")[1]);
+    const admin = system ? { name: SYSTEM_ACTOR.name, role: "super_admin" } as Record<string, any> : (await adminDb.doc(`admins/${decoded.uid}`).get()).data();
     const allowed =
       admin && admin.isActive !== false && admin.isPending !== true &&
       (admin.role === "super_admin" || (Array.isArray(admin.permissions) && admin.permissions.includes("bulk-gigs")));

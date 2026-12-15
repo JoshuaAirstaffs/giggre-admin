@@ -145,10 +145,11 @@ export default function SimCards() {
   }, [live, flash]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Running: each due simulation makes one change, one at a time ──────────
-  const step = async (s: Simulation) => {
+  /** One change: when due (taken from the server runner if it got there first), or now with Step. */
+  const step = async (s: Simulation, force = false) => {
     setBusyFor(s.id, "Changing…");
     try {
-      const change = await tick(s);
+      const change = await tick(s, { force });
       const fresh = await simApi.list();
       setSims(fresh);
       await loadGigs(s.id);
@@ -333,7 +334,7 @@ export default function SimCards() {
                         ? <span><Loader2 size={11} className="wb-spin" /> Getting the next change ready…</span>
                         : readyCount(s) > 0 && <span style={{ color: "var(--green, #16a34a)" }}>Next change ready ({readyCount(s)} spots)</span>)}
                       <div className="sc-row">
-                        <button type="button" className="sc-btn" disabled={!!b} title="Make one change now" onClick={() => step(s).then((c) => toast.info(`"${s.name}": ${c}`)).catch((e) => toast.error("Couldn't change", e.message))}><FastForward size={12} /> Step</button>
+                        <button type="button" className="sc-btn" disabled={!!b} title="Make one change now" onClick={() => step(s, true).then((c) => toast.info(`"${s.name}": ${c}`)).catch((e) => toast.error("Couldn't change", e.message))}><FastForward size={12} /> Step</button>
                         <button type="button" className={`sc-btn${editing.has(s.id) ? " blue" : ""}`} title="This simulation's settings" onClick={() => toggleEdit(s.id)}><Settings2 size={12} /> Settings</button>
                         <button type="button" className="sc-btn" disabled={!!b} title="Delete the simulation and its gigs" onClick={() => setConfirmDel(s)}><Trash2 size={12} /></button>
                         <button type="button" className="sc-btn" title="Close it" onClick={() => open(s)}><X size={12} /></button>

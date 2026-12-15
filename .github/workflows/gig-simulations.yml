@@ -1,0 +1,40 @@
+# Gig simulations, 24/7 (Bulk Open Gigs): every 5 minutes, every running
+# simulation that is due makes one change, with no admin page open.
+# It calls app/api/admin/bulk-gigs/simulations/tick on the live admin.
+#
+# Needs two repository secrets (Settings → Secrets and variables → Actions):
+#   ADMIN_URL        the live admin's address, e.g. https://admin.example.com
+#   SIM_TICK_SECRET  the same value as SIM_TICK_SECRET (or CRON_SECRET) in Vercel
+# Until both are set, each run just says so and stops (no error).
+# GitHub runs schedules from the default branch only, so this starts after the merge.
+
+name: Gig simulations
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: gig-simulations
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Run due gig simulations
+        env:
+          ADMIN_URL: ${{ secrets.ADMIN_URL }}
+          SIM_TICK_SECRET: ${{ secrets.SIM_TICK_SECRET }}
+        run: |
+          if [ -z "$ADMIN_URL" ] || [ -z "$SIM_TICK_SECRET" ]; then
+            echo "ADMIN_URL or SIM_TICK_SECRET is not set yet: nothing to do."
+            exit 0
+          fi
+          curl -sS --fail-with-body -m 90 \
+            -H "Authorization: Bearer $SIM_TICK_SECRET" \
+            "${ADMIN_URL%/}/api/admin/bulk-gigs/simulations/tick"

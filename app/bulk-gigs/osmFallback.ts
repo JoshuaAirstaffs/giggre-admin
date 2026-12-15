@@ -34,6 +34,8 @@ export function loadLeaflet(): Promise<any> {
 }
 
 const NOMINATIM = "https://nominatim.openstreetmap.org";
+/** On the server (the simulation runner) OpenStreetMap asks for an app name; browsers send their own. */
+const SERVER_HEADERS: Record<string, string> = typeof window === "undefined" ? { "User-Agent": "giggre-admin-gig-simulation/1.0" } : {};
 const SPACING_MS = 1100;
 let last = 0;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -43,7 +45,7 @@ async function nominatim(path: string, params: Record<string, string>): Promise<
   if (wait > 0) await sleep(wait);
   last = Date.now();
   // A lookup that hangs must not freeze Generate.
-  const res = await fetch(`${NOMINATIM}/${path}?${new URLSearchParams({ format: "jsonv2", "accept-language": "en", ...params })}`, { signal: AbortSignal.timeout(8000) });
+  const res = await fetch(`${NOMINATIM}/${path}?${new URLSearchParams({ format: "jsonv2", "accept-language": "en", ...params })}`, { headers: SERVER_HEADERS, signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(`OpenStreetMap lookup failed (HTTP ${res.status}).`);
   return res.json();
 }
@@ -117,7 +119,7 @@ export async function osmStreetPlaces(poly: { lat: number; lng: number }[]): Pro
   let data: any = null, lastErr = "";
   for (const url of OVERPASS) {
     try {
-      const res = await fetch(url, { method: "POST", body: new URLSearchParams({ data: q }), signal: AbortSignal.timeout(50_000) });
+      const res = await fetch(url, { method: "POST", headers: SERVER_HEADERS, body: new URLSearchParams({ data: q }), signal: AbortSignal.timeout(50_000) });
       // A busy server can answer with an error page (XML / HTML) instead of
       // JSON, even with HTTP 200: then the next server is tried.
       const text = await res.text();

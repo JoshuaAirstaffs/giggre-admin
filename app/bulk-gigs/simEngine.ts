@@ -1,5 +1,3 @@
-"use client";
-
 // Gig simulations, the page side: talking to the simulations route, and one
 // "tick" of a running simulation (some gigs go as if workers took them, new
 // ones come), using the existing Bulk Open Gigs tools:
@@ -7,29 +5,69 @@
 //     spot inside the simulation's area, posted through /api/admin/bulk-gigs
 //   - gigs going: host-gigs "delete", which never deletes a gig that has
 //     applicants or workers (those stay, so real workers can still get them)
-// While testing, the open page runs the ticks; a server scheduler can later
-// call the same steps.
+// The same code runs in two places: the open page (the admin's sign-in) and
+// the server's 24/7 runner, api/admin/bulk-gigs/simulations/tick, which
+// calls the same routes in-process as System (setSimServer below).
 
-import { auth } from "@/lib/firebase";
 import { readApiJson } from "@/lib/apiResponse";
-import { loadSkillNames } from "@/lib/bulkGigs";
 import { distanceM, generateGigs, type GenGig } from "@/lib/genGigs";
 import type { GenPlace } from "@/app/api/admin/bulk-gigs/places/route";
 import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import type { SimGig, SimSettings, Simulation } from "@/app/api/admin/bulk-gigs/simulations/route";
-import { HOST_BATCH, callRow } from "./bulkUi";
 import { hostsFromFound, toRow } from "./genHosts";
-import { SIM_SCHEDULE, inPolygon, polygonBounds, polygonKm2, type LatLng } from "./mapArea";
+import { SIM_SCHEDULE, inPolygon, polygonBounds, polygonKm2, type LatLng } from "./geo";
 import { HAS_GOOGLE_KEY, osmAddressesAt, osmStreetPlaces } from "./osmFallback";
+
+/** Hosts per host-gigs search (same as HOST_BATCH in bulkUi.tsx). */
+const HOST_BATCH = 50;
+
+// ── Where requests go: the page (the admin's sign-in) or the server runner ──
+
+type Send = (url: string, body: object) => Promise<{ ok: boolean; status: number; data: any }>;
+type Server = { send: Send; skills: () => Promise<string[]>; timeZone: (country: "PH" | "US") => string };
+let server: Server | null = null;
+/** The server runner (simulations/tick) sends requests in-process and loads skills itself. */
+export const setSimServer = (s: Server) => { server = s; };
+
+async function send(url: string, body: object) {
+  if (server) return server.send(url, body);
+  const { auth } = await import("@/lib/firebase");
+  const token = await auth.currentUser?.getIdToken();
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+  return { ok: res.ok, status: res.status, data: await readApiJson<any>(res) };
+}
+
+async function skillNames(): Promise<string[]> {
+  if (server) return server.skills();
+  const { loadSkillNames } = await import("@/lib/bulkGigs");
+  return loadSkillNames();
+}
+
+/** Posts one gig row through /api/admin/bulk-gigs (same as callRow in bulkUi.tsx). */
+async function postRow(body: object): Promise<{ ok?: boolean; gigId?: string; errors?: string[] }> {
+  const r = await send("/api/admin/bulk-gigs", body);
+  if (!r.ok) return { ok: false, errors: [r.data?.error ?? `Request failed (HTTP ${r.status}).`] };
+  return r.data;
+}
+
+/** Minutes a time zone is ahead of UTC at `ms`. */
+function zoneOffsetMin(zone: string, ms: number): number {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    .formatToParts(new Date(ms)).map((p) => [p.type, Number(p.value)]));
+  return Math.round((Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - ms) / 60_000);
+}
+/** The generator picks times (7 am–6 pm) on this process's clock; on the server they're moved to the simulation's own time zone. */
+function toZone(ms: number, zone: string): number {
+  const here = -new Date(ms).getTimezoneOffset();
+  return ms + (here - zoneOffsetMin(zone, ms)) * 60_000;
+}
 
 export type { SimGig, SimSettings, Simulation };
 
 async function post<T extends object>(url: string, body: object): Promise<T> {
-  const token = await auth.currentUser?.getIdToken();
-  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
-  const data = await readApiJson<T>(res);
-  if (!res.ok) throw new Error(data.error ?? `Request failed (HTTP ${res.status}).`);
-  return data;
+  const r = await send(url, body);
+  if (!r.ok) throw new Error(r.data?.error ?? `Request failed (HTTP ${r.status}).`);
+  return r.data as T;
 }
 
 const SIMS = "/api/admin/bulk-gigs/simulations";
@@ -42,6 +80,7 @@ export const simApi = {
   remove: (id: string) => post<{ ok: boolean }>(SIMS, { action: "delete", id }),
   gigs: (id: string) => post<{ gigs: SimGig[] }>(SIMS, { action: "gigs", id }).then((r) => r.gigs),
   /** Dated gigs whose time is over and nobody took become "expired" (like the daily expiry). */
+  claim: (id: string) => post<{ claimed: boolean }>(SIMS, { action: "claim", id }).then((r) => r.claimed),
   expire: (id: string) => post<{ sim: Simulation; expired: string[] }>(SIMS, { action: "expire", id }).then((r) => r.expired),
 };
 
@@ -167,8 +206,12 @@ export async function addGigs(sim: Simulation, live: SimGig[], n: number): Promi
   // The hosts as Generate gigs sees them (their currency, limits and titles taken).
   const hosts = hostsFromFound(await hostsOf(sim)).filter((h) => h.countryCode === sim.country);
   if (!hosts.length) throw new Error(`None of this simulation's hosts is in ${sim.country}.`);
-  const skills = await loadSkillNames();
+  const skills = await skillNames();
   let list: GenGig[] = generateGigs(n, hosts, skills, { ...SIM_SCHEDULE, tagalogPct: sim.country === "PH" ? 80 : 0 });
+  if (server) {
+    const zone = server.timeZone(sim.country);
+    for (const g of list) if (g.scheduledAt != null) g.scheduledAt = toZone(g.scheduledAt, zone);
+  }
   // Spots: the ones got ready ahead first (still free of the gigs there now), then a fresh lookup.
   const liveSpots = live.filter(isLive).flatMap((g) => (g.lat != null && g.lng != null ? [{ lat: g.lat, lng: g.lng }] : []));
   const r = reserve.get(sim.id);
@@ -177,7 +220,7 @@ export async function addGigs(sim: Simulation, live: SimGig[], n: number): Promi
   reserve.set(sim.id, { areaKey: areaKeyOf(sim), spots: ready });
   if (spots.length < list.length) spots.push(...await spotsIn(sim, list.length - spots.length, [...liveSpots, ...spots]));
   list = list.slice(0, spots.length);
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timeZone = server ? server.timeZone(sim.country) : Intl.DateTimeFormat().resolvedOptions().timeZone;
   const batchId = `sim_${sim.id}`;
   const made: string[] = [];
   // Several at once, but never two for the same host at the same time (like Generate gigs).
@@ -191,7 +234,7 @@ export async function addGigs(sim: Simulation, live: SimGig[], n: number): Promi
       hostBusy.add(g.hostId);
       try {
         Object.assign(g, { address: p.address, lat: p.lat, lng: p.lng, place: p.place });
-        const res = await callRow({ row: toRow(g), create: true, resolved: { lat: p.lat, lng: p.lng, address: p.address, place: p.place }, generated: true, lockTitle: g.lockTitle, timeZone, batchId });
+        const res = await postRow({ row: toRow(g), create: true, resolved: { lat: p.lat, lng: p.lng, address: p.address, place: p.place }, generated: true, lockTitle: g.lockTitle, timeZone, batchId });
         if (res.ok && res.gigId) made.push(res.gigId);
       } finally { hostBusy.delete(g.hostId); }
     }
@@ -209,7 +252,10 @@ export async function addGigs(sim: Simulation, live: SimGig[], n: number): Promi
  * (if nobody took them), then some gigs go (as if taken) or new ones come, a random number between changeMin and changeMax, keeping near the
  * target: above it gigs mostly go, far below it gigs come.
  */
-export async function tick(sim: Simulation): Promise<string> {
+export async function tick(sim: Simulation, opts: { force?: boolean } = {}): Promise<string | null> {
+  // Take the simulation for this change first (unless the admin pressed Step):
+  // if the page and the server runner both see it due, only one makes the change.
+  if (!opts.force && !(await simApi.claim(sim.id))) return null;
   // Dated gigs whose time is over and nobody took expire first, as real ones do.
   let live = await simApi.gigs(sim.id);
   const now = Date.now();
