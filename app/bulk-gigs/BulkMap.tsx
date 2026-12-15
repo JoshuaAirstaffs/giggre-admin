@@ -9,7 +9,7 @@ import { APIProvider, AdvancedMarker, ColorScheme, Map, useMap } from "@vis.gl/r
 import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
-import { MAX_HANDLES, PIN_LOOK, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, pinText, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState } from "./mapArea";
+import { MAX_HANDLES, PIN_LOOK, areaCenter, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, pinText, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState } from "./mapArea";
 import { distanceM } from "@/lib/genGigs";
 import OsmMap from "./OsmMap";
 import { useOnlineUsers } from "./onlineWorkers";
@@ -39,13 +39,13 @@ function FocusView({ pin }: { pin: MapPin | null }) {
 }
 
 /** Moves the map when the country changes. */
-function CountryView({ country }: { country: GenCountry }) {
+function CountryView({ jump }: { jump: { country: GenCountry; n: number } }) {
   const map = useMap();
   useEffect(() => {
-    if (!map) return;
-    map.panTo(VIEW[country].center);
-    map.setZoom(VIEW[country].zoom);
-  }, [map, country]);
+    if (!map || !jump.n) return;
+    map.panTo(VIEW[jump.country].center);
+    map.setZoom(VIEW[jump.country].zoom);
+  }, [map, jump.n]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
 
@@ -179,7 +179,17 @@ export default function BulkMap() {
   const { country, setCountry, area, setArea } = ctx;
 
   const startDraw = (m: DrawMode) => { setMode(m); setDraft([]); setCircle(null); setDrawing(true); };
-  const finish = () => { if (draft.length >= 3) setArea(draft); setDrawing(false); setDraft([]); };
+  // The country comes from where the area is drawn (no separate country choice).
+  const [outside, setOutside] = useState(false);
+  const [jump, setJump] = useState<{ country: GenCountry; n: number }>({ country: "PH", n: 0 });
+  const placeArea = (a: LatLng[]) => {
+    const c = countryAt(areaCenter(a));
+    if (!c) { setOutside(true); return; }
+    setOutside(false);
+    if (c !== ctx?.country) ctx?.setCountry(c);
+    setArea(a);
+  };
+  const finish = () => { if (draft.length >= 3) placeArea(draft); setDrawing(false); setDraft([]); };
   const cancel = () => { setDrawing(false); setDraft([]); setCircle(null); };
   // Circle: press = centre, drag = size, release = done (a tiny drag is ignored).
   // The centre is kept in a ref so finishing doesn't update other state from inside a state update.
@@ -192,7 +202,7 @@ export default function BulkMap() {
     if (phase === "move") { setCircle({ center, radiusM }); return; }
     centerRef.current = null;
     setCircle(null);
-    if (radiusM >= 50) { setArea(circleToPolygon(center, radiusM)); setDrawing(false); }
+    if (radiusM >= 50) { placeArea(circleToPolygon(center, radiusM)); setDrawing(false); }
   };
 
   return (
@@ -233,7 +243,7 @@ export default function BulkMap() {
             colorScheme={theme === "dark" ? ColorScheme.DARK : ColorScheme.LIGHT}
             style={{ width: "100%", height: "100%" }}
           >
-            <CountryView country={country} />
+            <CountryView jump={jump} />
             <FocusView pin={pins.find((p) => p.id === ctx.focus) ?? null} />
             <AreaLayer drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} />
             {online.users.map((u) => (
@@ -251,18 +261,17 @@ export default function BulkMap() {
         </APIProvider>
       ) : (
         // No Google key (local testing): OpenStreetMap instead, same tools.
-        <OsmMap view={VIEW[country]} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={pins} users={online.users} userColor={USER_COLOR} focus={ctx.focus} onPick={ctx.setFocus} />
+        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={pins} users={online.users} userColor={USER_COLOR} focus={ctx.focus} onPick={ctx.setFocus} />
       )}
 
       <div className="bm-card bm-tools">
-        <div className="bm-seg" role="group" aria-label="Country">
+        <div className="bm-row" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+          {area ? <>Area in <b style={{ color: "var(--text-primary)" }}>{GEN_COUNTRIES[country]}</b> ·</> : "Go to"}
           {(Object.keys(GEN_COUNTRIES) as GenCountry[]).map((c) => (
-            <button key={c} type="button" className={c === country ? "on" : ""}
-              onClick={() => { if (c !== country) { setCountry(c); setArea(null); cancel(); } }}>
-              {GEN_COUNTRIES[c]}
-            </button>
+            <button key={c} type="button" className="bm-link" style={{ marginTop: 0 }} onClick={() => setJump((j) => ({ country: c, n: j.n + 1 }))}>{GEN_COUNTRIES[c]}</button>
           ))}
         </div>
+        {outside && <p className="bm-note" style={{ color: "var(--red)" }}>Gigs can only be made in the Philippines or the United States. Draw the area there.</p>}
 
         {drawing && mode === "circle" ? (
           <>

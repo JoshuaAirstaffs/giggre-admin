@@ -5,7 +5,7 @@
 // laid over it. The panel stays mounted while closed, so nothing is lost.
 
 import { useState } from "react";
-import { Settings2, X } from "lucide-react";
+import { Sparkles, X } from "lucide-react";
 import AdminLayout from "@/components/layout/AdminLayout";
 import { useAuthGuard } from "@/hooks/useAuthGuard";
 import GigWorkbook from "./GigWorkbook";
@@ -42,13 +42,13 @@ export default function BulkGigsPage() {
         <div className="bg-shell">
           <BulkMap />
           {!panel && (
-            <button type="button" className="bg-fab" onClick={() => setPanel(true)} aria-label="Open settings">
-              <Settings2 size={16} /> Settings
+            <button type="button" className="bg-fab" onClick={() => setPanel(true)} aria-label="Create gig simulation">
+              <Sparkles size={16} /> Create gig simulation
             </button>
           )}
           <aside className={`bg-panel${panel ? "" : " closed"}`} aria-hidden={!panel}>
             <div className="bg-panel-head">
-              <b>Bulk Open Gigs</b>
+              <b>Gig simulation</b>
               <button type="button" className="bg-x" onClick={() => setPanel(false)} aria-label="Close settings"><X size={18} /></button>
             </div>
             <div className="bg-panel-body">

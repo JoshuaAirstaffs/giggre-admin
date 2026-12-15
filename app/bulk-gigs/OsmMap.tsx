@@ -13,6 +13,8 @@ const AREA_COLOR = "#2563eb";
 
 interface Props {
   view: { center: LatLng; zoom: number };
+  /** Goes up each time the map should move to `view`. */
+  jump: number;
   drawing: boolean;
   mode: DrawMode;
   draft: LatLng[];
@@ -28,7 +30,7 @@ interface Props {
   onPick: (id: string) => void;
 }
 
-export default function OsmMap({ view, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, users, userColor, focus, onPick }: Props) {
+export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, users, userColor, focus, onPick }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [L, setL] = useState<any>(null);
   const [error, setError] = useState("");
@@ -69,7 +71,7 @@ export default function OsmMap({ view, drawing, mode, draft, onAddPoint, circle,
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Country changes move the map.
-  useEffect(() => { mapRef.current?.setView([view.center.lat, view.center.lng], view.zoom); }, [L, view.center.lat, view.center.lng, view.zoom]);
+  useEffect(() => { if (jump) mapRef.current?.setView([view.center.lat, view.center.lng], view.zoom); }, [L, jump]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Crosshair and no double-click zoom while drawing.
   useEffect(() => {

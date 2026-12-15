@@ -91,6 +91,17 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
 /** Null outside the map page, so the panels still work on their own. */
 export const useMapArea = () => useContext(Ctx);
 
+/** Which country (of the ones gigs can be generated in) a point is in, roughly; null for neither. */
+export function countryAt(p: LatLng): GenCountry | null {
+  const box = (s: number, n: number, w: number, e: number) => p.lat >= s && p.lat <= n && p.lng >= w && p.lng <= e;
+  if (box(4.2, 21.6, 116.0, 127.0)) return "PH";
+  if (box(24.3, 49.5, -125.0, -66.8) || box(51.0, 71.6, -170.0, -129.9) || box(18.8, 22.4, -160.6, -154.7)) return "US"; // lower 48, Alaska, Hawaii
+  return null;
+}
+
+/** The middle of an area. */
+export const areaCenter = (a: LatLng[]): LatLng => ({ lat: a.reduce((s, p) => s + p.lat, 0) / a.length, lng: a.reduce((s, p) => s + p.lng, 0) / a.length });
+
 /** Width of the settings panel when it's open (the map centres a picked pin in the part that shows). */
 export function panelCover(): number {
   if (typeof document === "undefined") return 0;
