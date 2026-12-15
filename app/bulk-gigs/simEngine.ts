@@ -19,7 +19,7 @@ import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import type { SimGig, SimSettings, Simulation } from "@/app/api/admin/bulk-gigs/simulations/route";
 import { HOST_BATCH, callRow } from "./bulkUi";
 import { hostsFromFound, toRow } from "./genHosts";
-import { inPolygon, polygonBounds, polygonKm2, type LatLng } from "./mapArea";
+import { SIM_SCHEDULE, inPolygon, polygonBounds, polygonKm2, type LatLng } from "./mapArea";
 import { HAS_GOOGLE_KEY, osmAddressesAt, osmStreetPlaces } from "./osmFallback";
 
 export type { SimGig, SimSettings, Simulation };
@@ -166,7 +166,7 @@ export async function addGigs(sim: Simulation, live: SimGig[], n: number): Promi
   const hosts = hostsFromFound(await hostsOf(sim)).filter((h) => h.countryCode === sim.country);
   if (!hosts.length) throw new Error(`None of this simulation's hosts is in ${sim.country}.`);
   const skills = await loadSkillNames();
-  let list: GenGig[] = generateGigs(n, hosts, skills, { flexiblePct: 30, daysAhead: 30, tagalogPct: sim.country === "PH" ? 80 : 0 });
+  let list: GenGig[] = generateGigs(n, hosts, skills, { ...SIM_SCHEDULE, tagalogPct: sim.country === "PH" ? 80 : 0 });
   // Spots: the ones got ready ahead first (still free of the gigs there now), then a fresh lookup.
   const liveSpots = live.filter(isLive).flatMap((g) => (g.lat != null && g.lng != null ? [{ lat: g.lat, lng: g.lng }] : []));
   const r = reserve.get(sim.id);

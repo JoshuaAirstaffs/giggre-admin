@@ -24,7 +24,7 @@ import { distanceM, generateGigs, minPay, takenKey, usableSkills, type GenGig, t
 import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import { callRow } from "./bulkUi";
 import { hostsFromFound, toRow } from "./genHosts";
-import { RECOMMENDED_GAP_M, inPolygon, polygonBounds, polygonKm2, recommendedGigs, useMapArea, type MapPin } from "./mapArea";
+import { RECOMMENDED_GAP_M, SIM_SCHEDULE, inPolygon, polygonBounds, polygonKm2, recommendedGigs, useMapArea, type MapPin } from "./mapArea";
 import { HAS_GOOGLE_KEY, osmAddressesAt, osmAreaBounds, osmStreetPlaces } from "./osmFallback";
 
 const MAX_GEN = 1000;
@@ -205,7 +205,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
     stopRef.current = false;
     try {
       if (!count) throw new Error("Enter how many gigs to make.");
-      let list = generateGigs(Math.min(MAX_GEN, Math.max(1, count)), located, skills ?? [], { flexiblePct, daysAhead, tagalogPct: country === "PH" ? tagalogPct : 0 });
+      let list = generateGigs(Math.min(MAX_GEN, Math.max(1, count)), located, skills ?? [], { ...(mapCtx ? SIM_SCHEDULE : { flexiblePct, daysAhead }), tagalogPct: country === "PH" ? tagalogPct : 0 });
 
       // Real places: each gig gets a random real street address in the
       // chosen province / state, at least 500 m from every other gig.
@@ -519,6 +519,8 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
             {busy && !gigs.length && <><Button variant="ghost" size="sm" onClick={() => { stopRef.current = true; }}>Stop</Button><span className="wb-note">{busy}</span></>}
             {!HAS_GOOGLE_KEY && !busy && <span className="wb-note">Test mode (OpenStreetMap): about 1 address per second, so try 5–20 gigs.</span>}
           </div>
+          {/* On the map page the simulation sets the schedules (SIM_SCHEDULE). */}
+          {!mapCtx && (
           <div className="gg-row">
             <label>Flexible <input type="range" min={0} max={100} step={5} value={flexiblePct} disabled={!!busy}
               onChange={(e) => setFlexiblePct(Number(e.target.value))} style={{ width: 110, verticalAlign: "middle" }} /> {flexiblePct}% of gigs</label>
@@ -531,6 +533,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
               </select>
             </label>
           </div>
+          )}
           <div className="gg-row" style={{ marginTop: 4 }}>
             <span className="wb-note">Gigs go to the chosen hosts in {COUNTRIES[country]} (hosts can only post in their own country), each at a random real street address in {drawn ? "the area drawn on the map, spaced to fit it" : <>{area}, at least {MIN_APART_M} m apart</>}.</span>
             {unverified.length > 0 && (

@@ -81,6 +81,9 @@ interface MapAreaValue {
   setFocus: (id: string | null) => void;
 }
 
+/** Schedules of simulation gigs (Generate on the map page and the simulation's own adds use the same mix). */
+export const SIM_SCHEDULE = { flexiblePct: 30, daysAhead: 30 };
+
 /** A simulation's area on the map. */
 export interface SimArea { id: string; name: string; area: LatLng[] }
 
