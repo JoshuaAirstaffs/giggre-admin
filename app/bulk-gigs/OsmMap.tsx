@@ -57,7 +57,13 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     let gone = false;
     loadLeaflet().then((lib) => {
       if (gone || !box.current || mapRef.current) return;
-      const map = lib.map(box.current, { zoomControl: true, doubleClickZoom: true }).setView([view.center.lat, view.center.lng], view.zoom);
+      const map = lib.map(box.current, { zoomControl: false, doubleClickZoom: true }).setView([view.center.lat, view.center.lng], view.zoom);
+      // Zoom buttons bottom right (top left has the simulations button).
+      lib.control.zoom({ position: "bottomright" }).addTo(map);
+      // The map's box changes size (e.g. the main sidebar collapsing): redraw the tiles.
+      const ro = new ResizeObserver(() => map.invalidateSize());
+      ro.observe(box.current);
+      map.on("unload", () => ro.disconnect());
       lib.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
         maxZoom: 19, attribution: "&copy; OpenStreetMap contributors",
       }).addTo(map);

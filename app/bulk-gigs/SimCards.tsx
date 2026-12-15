@@ -1,6 +1,8 @@
 "use client";
 
-// Gig simulation cards over the Bulk Open Gigs map. Posting from Generate
+// Gig simulations in a sidebar on the left of the Bulk Open Gigs map (one
+// short row per simulation; the selected one shows its details and tools).
+// Opening it collapses the admin's main sidebar to icons. Posting from Generate
 // gigs makes a new simulation (or adds to the open one). Each card can be
 // opened (its area, hosts and gigs on the map), run / paused, stepped once,
 // tuned (target, how often, how many), have gigs added or removed, take a
@@ -8,7 +10,7 @@
 // While a simulation runs, this page makes its changes on schedule (simEngine).
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, FastForward, Settings2, Loader2, MapPinned, Minus, Pause, Play, Plus, Trash2, X } from "lucide-react";
+import { ChevronLeft, FastForward, Layers, Search, Settings2, Loader2, MapPinned, Minus, Pause, Play, Plus, Trash2, X } from "lucide-react";
 import { toast } from "@/components/ui/Toaster";
 import { ConfirmDialog } from "@/components/ui/Modal";
 import { GEN_COUNTRIES } from "@/lib/genAreas";
@@ -29,7 +31,19 @@ export default function SimCards() {
   const [sims, setSims] = useState<Simulation[] | null>(null);
   const [live, setLive] = useState<Map<string, SimGig[]>>(new Map());
   const [busy, setBusy] = useState<Map<string, string>>(new Map());
-  const [collapsed, setCollapsed] = useState(false);
+  /** The simulations sidebar. */
+  const [sideOpen, setSideOpen] = useState(false);
+  const [find, setFind] = useState("");
+  // Opening it collapses the admin's main sidebar to its icons (with the
+  // sidebar's own button, so AdminLayout isn't changed); closing it expands
+  // the main sidebar again only if this page collapsed it.
+  const weCollapsed = useRef(false);
+  useEffect(() => {
+    const btn = document.querySelector<HTMLButtonElement>("aside.sidebar .sb-toggle");
+    const isCollapsed = !!document.querySelector("aside.sidebar.sidebar--collapsed");
+    if (sideOpen && !isCollapsed) { btn?.click(); weCollapsed.current = !!btn; }
+    if (!sideOpen && weCollapsed.current) { if (isCollapsed) btn?.click(); weCollapsed.current = false; }
+  }, [sideOpen]);
   /** Cards with their settings shown (each card has its own; several can be open). */
   const [editing, setEditing] = useState<Set<string>>(new Set());
   const toggleEdit = (id: string) => setEditing((e) => { const n = new Set(e); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -104,6 +118,7 @@ export default function SimCards() {
         setSims((xs) => [s, ...(xs ?? [])]);
         await loadGigs(s.id);
         ctx.setActiveSimId(null);
+        setSideOpen(true);
         toast.success("Gig simulation saved", `"${s.name}" · ${ids.length} gigs. Run it from its card.`);
       } catch (e: any) { toast.error("Couldn't save the simulation", e.message); }
     });
@@ -217,32 +232,59 @@ export default function SimCards() {
   };
   const areaChanged = (s: Simulation) => !!ctx.area && JSON.stringify(ctx.area) !== JSON.stringify(s.area);
 
+  const shown = (sims ?? []).filter((s) => !find.trim() || s.name.toLowerCase().includes(find.trim().toLowerCase()));
+  const runningN = (sims ?? []).filter((s) => s.running).length;
+
   return (
-    <div className="sc-wrap">
+    <>
       <style>{`
-        .sc-wrap { position: absolute; left: 14px; bottom: 14px; z-index: 5; max-width: min(760px, calc(100% - 28px)); }
-        .sc-head { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12.5px; font-weight: 600; padding: 7px 11px; border-radius: 10px 10px 0 0; border: 1px solid var(--border); border-bottom: 0; background: var(--bg-surface); color: var(--text-primary); cursor: pointer; }
-        .sc-list { display: flex; gap: 10px; overflow-x: auto; padding: 10px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 0 12px 12px 12px; box-shadow: 0 6px 24px rgba(0,0,0,.16); }
-        .sc-card { flex: 0 0 250px; border: 1px solid var(--border); border-radius: 10px; padding: 10px; background: var(--bg-elevated); display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-secondary); }
-        .sc-card.on { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
-        .sc-card h4 { margin: 0; font-size: 13px; color: var(--text-primary); display: flex; align-items: center; gap: 6px; }
+        .sc-open { position: absolute; left: 14px; top: 14px; z-index: 5; display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; font-weight: 600; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-primary); cursor: pointer; box-shadow: 0 6px 24px rgba(0,0,0,.16); }
+        .sc-open:hover { border-color: var(--blue); color: var(--blue); }
+        .sc-open small { font-weight: 500; color: var(--green, #16a34a); }
+        .sc-side { position: absolute; left: 0; top: 0; bottom: 0; z-index: 6; width: 320px; max-width: 100%; display: flex; flex-direction: column; background: var(--bg-surface); border-right: 1px solid var(--border); box-shadow: 6px 0 24px rgba(0,0,0,.12); transition: transform .25s ease; }
+        .sc-side.closed { transform: translateX(-105%); pointer-events: none; }
+        .sc-side-head { display: flex; align-items: center; gap: 8px; padding: 12px 12px 8px; }
+        .sc-side-head b { flex: 1; font-size: 14px; color: var(--text-primary); }
+        .sc-find { display: flex; align-items: center; gap: 6px; margin: 0 12px 8px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elevated); color: var(--text-secondary); }
+        .sc-find input { flex: 1; min-width: 0; font: inherit; font-size: 12.5px; border: 0; outline: 0; background: transparent; color: var(--text-primary); }
+        .sc-list { flex: 1; overflow-y: auto; padding: 0 8px 12px; display: flex; flex-direction: column; gap: 4px; }
+        .sc-item { border: 1px solid transparent; border-radius: 10px; font-size: 12px; color: var(--text-secondary); }
+        .sc-item.on { border-color: var(--blue); background: var(--bg-elevated); }
+        .sc-line { display: flex; align-items: center; gap: 8px; padding: 8px; cursor: pointer; border-radius: 10px; }
+        .sc-item:not(.on) .sc-line:hover { background: var(--bg-elevated); }
+        .sc-line .nm { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .sc-line .ct { font-variant-numeric: tabular-nums; }
+        .sc-body { display: flex; flex-direction: column; gap: 6px; padding: 0 10px 10px; }
         .sc-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
         .sc-row { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
         .sc-btn { display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 11.5px; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-primary); cursor: pointer; }
         .sc-btn:disabled { opacity: .5; cursor: default; }
         .sc-btn.go { background: var(--green, #16a34a); border-color: var(--green, #16a34a); color: #fff; }
         .sc-btn.blue { background: var(--blue); border-color: var(--blue); color: #fff; }
+        .sc-btn.icon { padding: 4px 6px; }
         .sc-num { width: 52px; font: inherit; font-size: 11.5px; padding: 3px 5px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-primary); }
-        .sc-empty { font-size: 12px; color: var(--text-secondary); padding: 4px 2px; max-width: 320px; }
+        .sc-empty { font-size: 12px; color: var(--text-secondary); padding: 8px 6px; line-height: 1.45; }
       `}</style>
-      <button type="button" className="sc-head" onClick={() => setCollapsed((c) => !c)}>
-        {collapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />} Gig simulations {sims ? `(${sims.length})` : ""}
-      </button>
-      {!collapsed && (
+
+      {!sideOpen && (
+        <button type="button" className="sc-open" onClick={() => setSideOpen(true)}>
+          <Layers size={15} /> Gig simulations {sims ? `(${sims.length})` : ""}{runningN > 0 && <small>· {runningN} running</small>}
+        </button>
+      )}
+
+      <aside className={`sc-side${sideOpen ? "" : " closed"}`} aria-hidden={!sideOpen}>
+        <div className="sc-side-head">
+          <Layers size={16} /><b>Gig simulations {sims ? `(${sims.length})` : ""}</b>
+          <button type="button" className="sc-btn icon" title="Close" onClick={() => setSideOpen(false)}><ChevronLeft size={14} /></button>
+        </div>
+        {(sims?.length ?? 0) > 5 && (
+          <label className="sc-find"><Search size={13} /><input placeholder="Find a simulation" value={find} onChange={(e) => setFind(e.target.value)} /></label>
+        )}
         <div className="sc-list">
           {!sims ? <span className="sc-empty"><Loader2 size={12} className="wb-spin" /> Loading…</span>
-            : !sims.length ? <span className="sc-empty">None yet. Draw an area, click <b>Create gig simulation</b>, generate and post: the posted gigs become a simulation card here.</span>
-            : sims.map((s) => {
+            : !sims.length ? <span className="sc-empty">None yet. Draw an area, click <b>Create gig simulation</b>, generate and post: the posted gigs become a simulation here.</span>
+            : !shown.length ? <span className="sc-empty">No simulation named like that.</span>
+            : shown.map((s) => {
               const gigs = live.get(s.id);
               const count = gigs?.filter(isLive).length;
               const taken = gigs?.filter((g) => isLive(g) && (g.applicants || g.filled)).length ?? 0;
@@ -250,49 +292,55 @@ export default function SimCards() {
               const isOpen = ctx.activeSimId === s.id;
               const next = s.running && s.lastTickAt ? Math.max(0, Math.round((s.lastTickAt + s.settings.everyMin * 60_000 - Date.now()) / 1000)) : null;
               return (
-                <div key={s.id} className={`sc-card${isOpen ? " on" : ""}`}>
-                  <h4><span className="sc-dot" style={{ background: s.running ? "#16a34a" : "#94a3b8" }} />
-                    {editing.has(s.id)
-                      ? <input className="sc-num" style={{ width: "100%", fontWeight: 600 }} defaultValue={s.name} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== s.name) simApi.update(s.id, { name: v }).then(putSim).catch((er) => toast.error("Couldn't rename", er.message)); }} />
-                      : s.name}</h4>
-                  <span>{GEN_COUNTRIES[s.country]} · <b style={{ color: "var(--text-primary)" }}>{count ?? "…"}</b> / {s.settings.target} gigs{taken ? ` · ${taken} with applicants` : ""}</span>
-                  <span>{s.running ? <>Running · next change {next == null ? "soon" : next > 60 ? `in ${Math.round(next / 60)} min` : `in ${next}s`}</> : "Paused"} · last {s.lastChange ?? "—"} {ago(s.lastTickAt)}</span>
-                  {b && <span style={{ color: "var(--blue)" }}><Loader2 size={11} className="wb-spin" /> {b}</span>}
-                  {s.running && !b && (preparing === s.id
-                    ? <span><Loader2 size={11} className="wb-spin" /> Getting the next change ready…</span>
-                    : readyCount(s) > 0 && <span style={{ color: "var(--green, #16a34a)" }}>Next change ready ({readyCount(s)} spots)</span>)}
-                  <div className="sc-row">
+                <div key={s.id} className={`sc-item${isOpen ? " on" : ""}`}>
+                  <div className="sc-line" onClick={() => open(s)} title={isOpen ? "Close it" : "Show it on the map"}>
+                    <span className="sc-dot" style={{ background: s.running ? "#16a34a" : "#94a3b8" }} />
+                    <span className="nm">{s.name}</span>
+                    {b ? <Loader2 size={12} className="wb-spin" /> : <span className="ct"><b style={{ color: "var(--text-primary)" }}>{count ?? "…"}</b>/{s.settings.target}</span>}
                     {s.running
-                      ? <button type="button" className="sc-btn" disabled={!!b} onClick={() => setRunning(s, false)}><Pause size={12} /> Pause</button>
-                      : <button type="button" className="sc-btn go" disabled={!!b} onClick={() => setRunning(s, true)}><Play size={12} /> Run</button>}
-                    <button type="button" className="sc-btn" disabled={!!b} title="Make one change now" onClick={() => step(s).then((c) => toast.info(`"${s.name}": ${c}`)).catch((e) => toast.error("Couldn't change", e.message))}><FastForward size={12} /> Step</button>
-                    <button type="button" className={`sc-btn${isOpen ? " blue" : ""}`} onClick={() => open(s)}>{isOpen ? <><X size={12} /> Close</> : <><MapPinned size={12} /> Open</>}</button>
-                    <button type="button" className={`sc-btn${editing.has(s.id) ? " blue" : ""}`} title="This simulation's settings" onClick={() => toggleEdit(s.id)}><Settings2 size={12} /></button>
-                    <button type="button" className="sc-btn" disabled={!!b} title="Delete the simulation and its gigs" onClick={() => setConfirmDel(s)}><Trash2 size={12} /></button>
+                      ? <button type="button" className="sc-btn icon" title="Pause" disabled={!!b} onClick={(e) => { e.stopPropagation(); setRunning(s, false); }}><Pause size={12} /></button>
+                      : <button type="button" className="sc-btn icon go" title="Run" disabled={!!b} onClick={(e) => { e.stopPropagation(); setRunning(s, true); }}><Play size={12} /></button>}
                   </div>
-                  {editing.has(s.id) && (
-                    <>
+                  {isOpen && (
+                    <div className="sc-body">
+                      {editing.has(s.id) && <input className="sc-num" style={{ width: "100%", fontWeight: 600 }} defaultValue={s.name} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== s.name) simApi.update(s.id, { name: v }).then(putSim).catch((er) => toast.error("Couldn't rename", er.message)); }} />}
+                      <span>{GEN_COUNTRIES[s.country]} · <b style={{ color: "var(--text-primary)" }}>{count ?? "…"}</b> / {s.settings.target} gigs{taken ? ` · ${taken} with applicants` : ""}</span>
+                      <span>{s.running ? <>Running · next change {next == null ? "soon" : next > 60 ? `in ${Math.round(next / 60)} min` : `in ${next}s`}</> : "Paused"} · last {s.lastChange ?? "—"} {ago(s.lastTickAt)}</span>
+                      {b && <span style={{ color: "var(--blue)" }}><Loader2 size={11} className="wb-spin" /> {b}</span>}
+                      {s.running && !b && (preparing === s.id
+                        ? <span><Loader2 size={11} className="wb-spin" /> Getting the next change ready…</span>
+                        : readyCount(s) > 0 && <span style={{ color: "var(--green, #16a34a)" }}>Next change ready ({readyCount(s)} spots)</span>)}
                       <div className="sc-row">
-                        Target <input className="sc-num" type="number" min={1} defaultValue={s.settings.target} onBlur={(e) => saveSettings(s, { target: Number(e.target.value) })} />
-                        every <input className="sc-num" type="number" min={1} defaultValue={s.settings.everyMin} onBlur={(e) => saveSettings(s, { everyMin: Number(e.target.value) })} /> min
+                        <button type="button" className="sc-btn" disabled={!!b} title="Make one change now" onClick={() => step(s).then((c) => toast.info(`"${s.name}": ${c}`)).catch((e) => toast.error("Couldn't change", e.message))}><FastForward size={12} /> Step</button>
+                        <button type="button" className={`sc-btn${editing.has(s.id) ? " blue" : ""}`} title="This simulation's settings" onClick={() => toggleEdit(s.id)}><Settings2 size={12} /> Settings</button>
+                        <button type="button" className="sc-btn" disabled={!!b} title="Delete the simulation and its gigs" onClick={() => setConfirmDel(s)}><Trash2 size={12} /></button>
+                        <button type="button" className="sc-btn" title="Close it" onClick={() => open(s)}><X size={12} /></button>
                       </div>
-                      <div className="sc-row">
-                        Change by <input className="sc-num" type="number" min={1} defaultValue={s.settings.changeMin} onBlur={(e) => saveSettings(s, { changeMin: Number(e.target.value) })} />
-                        to <input className="sc-num" type="number" min={1} defaultValue={s.settings.changeMax} onBlur={(e) => saveSettings(s, { changeMax: Number(e.target.value) })} /> gigs
-                      </div>
-                      <div className="sc-row">
-                        <button type="button" className="sc-btn" disabled={!!b} onClick={() => more(s, 5)}><Plus size={12} /> 5 gigs</button>
-                        <button type="button" className="sc-btn" disabled={!!b} onClick={() => fewer(s, 5)}><Minus size={12} /> 5 gigs</button>
-                        {isOpen && areaChanged(s) && <button type="button" className="sc-btn blue" disabled={!!b} onClick={() => takeArea(s)}>Use the new area</button>}
-                      </div>
-                      <span style={{ fontSize: 11 }}>Saved for this simulation only. To change its area: <b>Open</b> it, draw the new area (same country), then <b>Use the new area</b>.</span>
-                    </>
+                      {editing.has(s.id) && (
+                        <>
+                          <div className="sc-row">
+                            Target <input className="sc-num" type="number" min={1} defaultValue={s.settings.target} onBlur={(e) => saveSettings(s, { target: Number(e.target.value) })} />
+                            every <input className="sc-num" type="number" min={1} defaultValue={s.settings.everyMin} onBlur={(e) => saveSettings(s, { everyMin: Number(e.target.value) })} /> min
+                          </div>
+                          <div className="sc-row">
+                            Change by <input className="sc-num" type="number" min={1} defaultValue={s.settings.changeMin} onBlur={(e) => saveSettings(s, { changeMin: Number(e.target.value) })} />
+                            to <input className="sc-num" type="number" min={1} defaultValue={s.settings.changeMax} onBlur={(e) => saveSettings(s, { changeMax: Number(e.target.value) })} /> gigs
+                          </div>
+                          <div className="sc-row">
+                            <button type="button" className="sc-btn" disabled={!!b} onClick={() => more(s, 5)}><Plus size={12} /> 5 gigs</button>
+                            <button type="button" className="sc-btn" disabled={!!b} onClick={() => fewer(s, 5)}><Minus size={12} /> 5 gigs</button>
+                            {areaChanged(s) && <button type="button" className="sc-btn blue" disabled={!!b} onClick={() => takeArea(s)}>Use the new area</button>}
+                          </div>
+                          <span style={{ fontSize: 11 }}>Saved for this simulation only. To change its area, draw the new area (same country), then <b>Use the new area</b>.</span>
+                        </>
+                      )}
+                    </div>
                   )}
                 </div>
               );
             })}
         </div>
-      )}
+      </aside>
       <ConfirmDialog
         open={!!confirmDel}
         onClose={() => setConfirmDel(null)}
@@ -301,6 +349,6 @@ export default function SimCards() {
         confirmLabel="Delete"
         message="Its gigs nobody has applied to are deleted too. Gigs with applicants or workers stay in the app."
       />
-    </div>
+    </>
   );
 }
