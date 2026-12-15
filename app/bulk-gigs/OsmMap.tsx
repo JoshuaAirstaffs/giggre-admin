@@ -12,6 +12,9 @@ import { loadLeaflet } from "./osmFallback";
 const AREA_COLOR = "#2563eb";
 const SIM_AREA_COLOR = "#0891b2";
 
+/** Tooltip text as text, never HTML (names, titles and addresses come from users); line breaks kept. */
+const textEl = (t: string) => Object.assign(document.createElement("div"), { textContent: t, style: "white-space: pre-line" });
+
 interface Props {
   view: { center: LatLng; zoom: number };
   /** Goes up each time the map should move to `view`. */
@@ -138,7 +141,7 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     layers.current.sims?.remove();
     layers.current.sims = L.layerGroup(simAreas.filter((a) => a.id !== skipArea).map((a) => {
       const poly = L.polygon(a.area.map((p) => [p.lat, p.lng]), { color: SIM_AREA_COLOR, weight: 2, dashArray: "6 6", fillOpacity: 0.06, interactive: !drawing });
-      return drawing ? poly : poly.bindTooltip(a.name, { sticky: true, direction: "top" }).on("click", () => pickSimRef.current(a.id));
+      return drawing ? poly : poly.bindTooltip(textEl(a.name), { sticky: true, direction: "top" }).on("click", () => pickSimRef.current(a.id));
     })).addTo(map);
   }, [L, simAreas, skipArea, drawing]);
 
@@ -149,7 +152,7 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     layers.current.users?.remove();
     layers.current.users = L.layerGroup(users.map((u) =>
       L.circleMarker([u.lat, u.lng], { radius: 4, weight: 1, color: "#fff", fillColor: userColor, fillOpacity: 0.9 })
-        .bindTooltip(`Online: ${u.name || u.email}`),
+        .bindTooltip(textEl(`Online: ${u.name || u.email}`)),
     )).addTo(map);
     layers.current.pins?.bringToFront?.();
   }, [L, users, userColor]);
@@ -165,7 +168,7 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
       const m = L.marker([g.lat, g.lng], {
         icon: L.divIcon({ className: "", html: `<div class="${[big ? "bm-focus" : "", g.flash ? `bm-glow-${g.flash}` : ""].join(" ")}">${pinSvg(g.flash === "gone" ? "#dc2626" : PIN_LOOK[g.state].color, big)}</div>`, iconSize: big ? [34, 46] : [22, 30], iconAnchor: big ? [17, 46] : [11, 30], tooltipAnchor: [0, big ? -40 : -26] }),
         zIndexOffset: big ? 1000 : g.state === "posted" ? 100 : 0,
-      }).bindTooltip(pinText(g).replace(/\n/g, "<br>"), { direction: "top" });
+      }).bindTooltip(textEl(pinText(g)), { direction: "top" });
       m.on("click", () => pickRef.current(g.id));
       markers.current.set(g.id, m);
       return m;

@@ -137,7 +137,10 @@ function SimAreasLayer({ areas, skip, drawing, onPick }: { areas: SimArea[]; ski
     const made = areas.filter((a) => a.id !== skip).flatMap((a) => {
       const fill = new google.maps.Polygon({ paths: a.area, strokeOpacity: 0, fillColor: SIM_AREA_COLOR, fillOpacity: 0.06, map, clickable: !drawing });
       const line = new google.maps.Polyline({ path: [...a.area, a.area[0]], strokeOpacity: 0, strokeColor: SIM_AREA_COLOR, icons: [{ icon: dash, offset: "0", repeat: "10px" }], map, clickable: false });
-      const tip = new google.maps.InfoWindow({ content: a.name, disableAutoPan: true });
+      // The name as text (never as HTML: names are typed by admins).
+      const label = document.createElement("div");
+      label.textContent = a.name;
+      const tip = new google.maps.InfoWindow({ content: label, disableAutoPan: true, headerDisabled: true });
       fill.addListener("mouseover", () => { tip.setPosition(areaCenter(a.area)); tip.open({ map }); });
       fill.addListener("mouseout", () => tip.close());
       fill.addListener("click", () => { tip.close(); pickRef.current(a.id); });
