@@ -9,6 +9,8 @@
 //   POST { action: "addGigs" | "removeGigs", id, gigIds } → { sim }
 //   POST { action: "delete", id }                   → { ok }   (the gigs stay; delete them first if wanted)
 //   POST { action: "gigs", id }                     → { gigs } (live state of the simulation's gigs)
+//   POST { action: "expire", id }                   → { sim, expired } (dated gigs whose time is over and
+//                                                     nobody took: status "expired", like lib/runExpiry.ts)
 //
 // The gigs themselves are created and deleted through the existing Bulk Open
 // Gigs routes (/api/admin/bulk-gigs, host-gigs "delete"), with their checks.
@@ -60,6 +62,18 @@ export interface SimGig {
   lng: number | null;
   applicants: number;
   filled: number;
+  /** When a dated gig's work is over (ms): its date + its hours (a full day without hours). Null for Flexible. */
+  endsAt: number | null;
+}
+
+const DAY_MS = 86_400_000;
+/** When a dated gig is over: scheduledDate + workDurationHours (or the whole day). */
+function endsAtOf(g: FirebaseFirestore.DocumentData): number | null {
+  const t = g.scheduledDate;
+  const start = t && typeof t.toMillis === "function" ? t.toMillis() : typeof t === "number" ? t : null;
+  if (start == null) return null;
+  const h = Number(g.workDurationHours);
+  return start + (Number.isFinite(h) && h > 0 ? h * 3_600_000 : DAY_MS);
 }
 
 async function authorize(req: NextRequest) {
@@ -71,7 +85,7 @@ async function authorize(req: NextRequest) {
     admin && admin.isActive !== false && admin.isPending !== true &&
     (admin.role === "super_admin" || (Array.isArray(admin.permissions) && admin.permissions.includes("bulk-gigs")));
   if (!allowed) return { error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
-  return { uid: decoded.uid, name: String(admin.name ?? decoded.email ?? "Admin") };
+  return { uid: decoded.uid, name: String(admin.name ?? decoded.email ?? "Admin"), email: decoded.email ?? null };
 }
 
 const num = (v: unknown, min: number, max: number, dflt: number) => {
@@ -194,6 +208,44 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true });
     }
 
+    if (action === "expire") {
+      const cur = await doc.get();
+      if (!cur.exists) return NextResponse.json({ error: "Simulation not found." }, { status: 404 });
+      const sim = toSim(cur.id, cur.data()!);
+      const now = Date.now();
+      const over: { id: string; title: string }[] = [];
+      for (let i = 0; i < sim.gigIds.length; i += 100) {
+        const part = sim.gigIds.slice(i, i + 100);
+        const snaps = await adminDb.getAll(...part.map((id) => adminDb.doc(`open_gigs/${id}`)));
+        for (const s of snaps) {
+          const g = s.data();
+          if (!g || g.status !== "open") continue;
+          // Gigs someone applied to or was hired for stay (real workers).
+          if ((Array.isArray(g.applicants) && g.applicants.length) || Number(g.filledSlotCount ?? 0) > 0) continue;
+          const end = endsAtOf(g);
+          if (end != null && end <= now) over.push({ id: s.id, title: String(g.title ?? "Untitled") });
+        }
+      }
+      if (!over.length) return NextResponse.json({ sim, expired: [] });
+      // Same as the daily expiry (lib/runExpiry.ts): status "expired" + expiredAt, and one activity log.
+      for (let i = 0; i < over.length; i += 400) {
+        const batch = adminDb.batch();
+        for (const g of over.slice(i, i + 400)) batch.update(adminDb.doc(`open_gigs/${g.id}`), { status: "expired", expiredAt: FieldValue.serverTimestamp() });
+        await batch.commit();
+      }
+      await doc.update({ gigIds: FieldValue.arrayRemove(...over.map((g) => g.id)), updatedAt: FieldValue.serverTimestamp() });
+      await adminDb.collection("activityLogs").add({
+        actorId: who.uid, actorName: who.name, actorEmail: who.email,
+        module: "gig_management", action: "gig_updated",
+        description: `Gig simulation "${sim.name}": expired ${over.length} dated gig${over.length === 1 ? "" : "s"} whose time is over and nobody took:\n${over.map((g) => `• [open] "${g.title}" (ID: ${g.id})`).join("\n")}`,
+        targetSection: null, targetId: null, targetName: null,
+        affectedFiles: over.map((g) => `open_gigs/${g.id}`),
+        meta: { from: "open", to: "expired", other: { count: over.length, simulationId: sim.id, tickets: over.map((g) => ({ id: g.id, title: g.title, gigType: "open", collection: "open_gigs" })) } },
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      return NextResponse.json({ sim: toSim(doc.id, (await doc.get()).data()!), expired: over.map((g) => g.id) });
+    }
+
     if (action === "gigs") {
       const cur = await doc.get();
       if (!cur.exists) return NextResponse.json({ error: "Simulation not found." }, { status: 404 });
@@ -215,6 +267,7 @@ export async function POST(req: NextRequest) {
             lng: typeof loc?.longitude === "number" ? loc.longitude : null,
             applicants: Array.isArray(g.applicants) ? g.applicants.length : 0,
             filled: Number(g.filledSlotCount ?? 0) || 0,
+            endsAt: endsAtOf(g),
           });
         }
       }

@@ -41,6 +41,8 @@ export const simApi = {
   removeGigs: (id: string, gigIds: string[]) => post<{ sim: Simulation }>(SIMS, { action: "removeGigs", id, gigIds }).then((r) => r.sim),
   remove: (id: string) => post<{ ok: boolean }>(SIMS, { action: "delete", id }),
   gigs: (id: string) => post<{ gigs: SimGig[] }>(SIMS, { action: "gigs", id }).then((r) => r.gigs),
+  /** Dated gigs whose time is over and nobody took become "expired" (like the daily expiry). */
+  expire: (id: string) => post<{ sim: Simulation; expired: string[] }>(SIMS, { action: "expire", id }).then((r) => r.expired),
 };
 
 /** A gig still up for grabs: open, nobody applied, nobody hired. */
@@ -203,12 +205,17 @@ export async function addGigs(sim: Simulation, live: SimGig[], n: number): Promi
 // ── One tick ─────────────────────────────────────────────────────────────────
 
 /**
- * One change of a running simulation: some gigs go (as if taken) or new ones
- * come, a random number between changeMin and changeMax, keeping near the
+ * One change of a running simulation: dated gigs whose time is over expire
+ * (if nobody took them), then some gigs go (as if taken) or new ones come, a random number between changeMin and changeMax, keeping near the
  * target: above it gigs mostly go, far below it gigs come.
  */
 export async function tick(sim: Simulation): Promise<string> {
-  const live = await simApi.gigs(sim.id);
+  // Dated gigs whose time is over and nobody took expire first, as real ones do.
+  let live = await simApi.gigs(sim.id);
+  const now = Date.now();
+  const due = live.some((g) => takeable(g) && g.endsAt != null && g.endsAt <= now);
+  const expired = due ? (await simApi.expire(sim.id)).length : 0;
+  if (expired) live = await simApi.gigs(sim.id);
   const count = live.filter(isLive).length;
   const { target, changeMin, changeMax } = sim.settings;
   const k = rnd(changeMin, changeMax);
@@ -223,6 +230,7 @@ export async function tick(sim: Simulation): Promise<string> {
     const n = room ? (await addGigs(sim, live, Math.min(k, room))).length : 0;
     change = n ? `+${n}` : "±0";
   }
+  if (expired) change = `${expired} expired, ${change}`;
   await simApi.update(sim.id, { tick: true, lastChange: change });
   return change;
 }
