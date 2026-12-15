@@ -230,6 +230,12 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
 
       // Real places: each gig gets a random real street address in the
       // chosen province / state, at least 500 m from every other gig.
+      // Live preview on the map: each gig shows up (grey, not posted) as soon as
+      // it has a place, while the rest are still being looked up.
+      const placedIds = new Set<string>();
+      const showPlaced = () => mapCtx?.setPins(list.filter((g) => placedIds.has(g.id)).map((g) => pinOf(g)));
+      mapCtx?.setPins([]);
+
       // A drawn area on the map wins over the province / state.
       const where = drawn ? "the drawn area" : area;
       setBusy(`Looking up ${where}…`);
@@ -263,7 +269,9 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
               const g = pending.shift()!;
               used.push(p);
               Object.assign(g, { address: p.address, lat: p.lat, lng: p.lng, place: p.place });
+              placedIds.add(g.id);
             }
+            showPlaced();
             if (!pending.length || gap <= MIN_GAP_M) break;
             gap = Math.max(MIN_GAP_M, Math.round(gap * 0.7));
           }
@@ -272,7 +280,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
       }
 
       while (pending.length && sent < budget && !stopRef.current) {
-        const want = HAS_GOOGLE_KEY ? Math.min(60, Math.max(20, pending.length * 2)) : Math.min(10, pending.length * 2);
+        const want = HAS_GOOGLE_KEY ? Math.min(60, Math.max(20, pending.length * 2)) : Math.min(3, pending.length * 2);
         const points: { lat: number; lng: number }[] = [];
         for (let tries = 0; points.length < want && tries < want * 50; tries++) {
           // Most points near addresses already found (people live in towns, not
@@ -299,7 +307,9 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
           const g = pending.shift()!;
           used.push(p);
           Object.assign(g, { address: p.address, lat: p.lat, lng: p.lng, place: p.place });
+          placedIds.add(g.id);
         }
+        showPlaced();
         // A whole round with nothing new: the streets there are taken at this gap.
         if (drawn && pending.length === before && gap > MIN_GAP_M) gap = Math.max(MIN_GAP_M, Math.round(gap * 0.7));
       }
@@ -320,6 +330,8 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
       setShowAll(new Set());
       if (made < (count ?? 0)) toast.warning(`Only ${plural(made, "gig")} made`, `Each host gets a title only once (no duplicates), and the chosen hosts ran out of titles. Choose more hosts in ${COUNTRIES[country]} for more gigs.`);
     } catch (e: any) {
+      // Put the previous batch's pins back.
+      mapCtx?.setPins(gigs.filter((g) => g.lat || g.lng).map((g) => pinOf(g, status.get(g.id))));
       toast.error("Couldn't generate gigs", e.message);
     } finally {
       setBusy("");
