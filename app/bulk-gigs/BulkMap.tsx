@@ -9,7 +9,7 @@ import { APIProvider, AdvancedMarker, ColorScheme, Map, useMap } from "@vis.gl/r
 import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
-import { MAX_HANDLES, PIN_LOOK, circleToPolygon, inPolygon, recommendedGigs, pinText, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState } from "./mapArea";
+import { MAX_HANDLES, PIN_LOOK, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, pinText, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState } from "./mapArea";
 import { distanceM } from "@/lib/genGigs";
 import OsmMap from "./OsmMap";
 import { useOnlineUsers } from "./onlineWorkers";
@@ -24,6 +24,19 @@ const VIEW: Record<GenCountry, { center: LatLng; zoom: number }> = {
   US: { center: { lat: 39.5, lng: -98.35 }, zoom: 4 },
 };
 const AREA_COLOR = "#2563eb";
+
+/** Brings a picked gig into view, beside the settings panel when it's open. */
+function FocusView({ pin }: { pin: MapPin | null }) {
+  const map = useMap();
+  useEffect(() => {
+    if (!map || !pin) return;
+    map.panTo({ lat: pin.lat, lng: pin.lng });
+    if ((map.getZoom() ?? 0) < 15) map.setZoom(15);
+    const cover = panelCover();
+    if (cover) map.panBy(cover / 2, 0);
+  }, [map, pin?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
 
 /** Moves the map when the country changes. */
 function CountryView({ country }: { country: GenCountry }) {
@@ -181,6 +194,8 @@ export default function BulkMap() {
         .bm-legend span { display: inline-flex; align-items: center; gap: 6px; }
         .bm-legend i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); display: inline-block; }
         .bm-link { align-self: flex-start; font: inherit; font-size: 11.5px; color: var(--blue); background: none; border: 0; padding: 0; cursor: pointer; margin-top: 2px; }
+        .bm-focus { animation: bm-bounce .6s ease 2; transform-origin: bottom center; }
+        @keyframes bm-bounce { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-10px); } }
         .bm-nokey { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--text-secondary); font-size: 13px; background: var(--bg-elevated); }
       `}</style>
 
@@ -199,6 +214,7 @@ export default function BulkMap() {
             style={{ width: "100%", height: "100%" }}
           >
             <CountryView country={country} />
+            <FocusView pin={pins.find((p) => p.id === ctx.focus) ?? null} />
             <AreaLayer drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} />
             {online.users.map((u) => (
               <AdvancedMarker key={`u_${u.id}`} position={{ lat: u.lat, lng: u.lng }} title={`Online: ${u.name || u.email}`} zIndex={0}>
@@ -206,15 +222,16 @@ export default function BulkMap() {
               </AdvancedMarker>
             ))}
             {pins.map((g) => (
-              <AdvancedMarker key={g.id} position={{ lat: g.lat, lng: g.lng }} title={pinText(g)} zIndex={g.state === "posted" ? 2 : 1}>
-                <div className="bm-pin" style={{ background: PIN_LOOK[g.state].color, width: g.state === "posted" ? 14 : 10, height: g.state === "posted" ? 14 : 10 }} />
+              <AdvancedMarker key={g.id} position={{ lat: g.lat, lng: g.lng }} title={pinText(g)}
+                zIndex={g.id === ctx.focus ? 10 : g.state === "posted" ? 2 : 1} onClick={() => ctx.setFocus(g.id)}>
+                <div className={g.id === ctx.focus ? "bm-focus" : ""} dangerouslySetInnerHTML={{ __html: pinSvg(PIN_LOOK[g.state].color, g.id === ctx.focus) }} />
               </AdvancedMarker>
             ))}
           </Map>
         </APIProvider>
       ) : (
         // No Google key (local testing): OpenStreetMap instead, same tools.
-        <OsmMap view={VIEW[country]} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={pins} users={online.users} userColor={USER_COLOR} />
+        <OsmMap view={VIEW[country]} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={pins} users={online.users} userColor={USER_COLOR} focus={ctx.focus} onPick={ctx.setFocus} />
       )}
 
       <div className="bm-card bm-tools">

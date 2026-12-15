@@ -136,6 +136,15 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
   // Keep the province / state valid when the map switches country.
   useEffect(() => { if (!areasOf(country).includes(area)) setArea(areasOf(country)[0]); }, [country]); // eslint-disable-line react-hooks/exhaustive-deps
   const [gigs, setGigs] = useState<GenGig[]>([]);
+  // A gig picked on the map: open its skill group, show it, and scroll to its row.
+  const focus = mapCtx?.focus ?? null;
+  useEffect(() => {
+    const g = focus ? gigs.find((x) => x.id === focus) : null;
+    if (!g) return;
+    setOpen((s) => new Set(s).add(g.skill));
+    setShowAll((s) => new Set(s).add(g.skill));
+    setTimeout(() => document.getElementById(`gg-row-${g.id}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 50);
+  }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
   const recommended = drawn ? recommendedGigs(polygonKm2(drawn)) : null;
   // A new or changed area puts its recommended number in the box.
   useEffect(() => { if (recommended != null) setCount(recommended); }, [recommended]);
@@ -469,6 +478,9 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
         .gg-x { display: inline-flex; padding: 3px; border-radius: 6px; color: var(--text-muted); background: none; border: 0; cursor: pointer; }
         .gg-x:hover { color: var(--red); }
         .gg-group .wb-table td { font-size: 12px; }
+        .gg-tr { cursor: pointer; }
+        .gg-tr:hover td { background: var(--bg-elevated); }
+        .gg-tr.on td { background: color-mix(in srgb, var(--blue) 12%, transparent); }
         .gg-more { display: block; width: 100%; padding: 7px; font-size: 12px; color: var(--blue); background: none; border: 0; border-top: 1px solid var(--border); cursor: pointer; }
       `}</style>
       <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden
@@ -604,7 +616,8 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
                               {shown.map((g) => {
                                 const st = status.get(g.id);
                                 return (
-                                  <tr key={g.id}>
+                                  <tr key={g.id} id={`gg-row-${g.id}`} className={`gg-tr${mapCtx?.focus === g.id ? " on" : ""}`}
+                                    onClick={() => mapCtx?.setFocus(mapCtx.focus === g.id ? null : g.id)} title={mapCtx ? "Show on the map" : undefined}>
                                     <td style={{ minWidth: 220 }}>{g.title}<div className="bg-sub">{g.description}</div></td>
                                     <td>{g.hostName || g.hostEmail}<div className="bg-sub">{g.hostEmail}</div></td>
                                     <td>{money(g)}<div className="bg-sub">{plural(g.workers, "worker")} · {g.experience}</div>

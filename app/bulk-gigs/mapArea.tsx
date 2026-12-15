@@ -21,6 +21,14 @@ export const PIN_LOOK: Record<PinState, { color: string; label: string }> = {
   failed: { color: "#dc2626", label: "Failed" },
 };
 
+/** A location pin (round head, pointed bottom) as SVG; the tip is the bottom centre. */
+export function pinSvg(color: string, big = false): string {
+  const w = big ? 34 : 22, h = big ? 46 : 30;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 22 30" style="display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))">`
+    + `<path d="M11 1C5.5 1 1 5.4 1 10.9c0 7.4 10 18.1 10 18.1s10-10.7 10-18.1C21 5.4 16.5 1 11 1z" fill="${color}" stroke="#fff" stroke-width="1.6"/>`
+    + `<circle cx="11" cy="11" r="3.8" fill="#fff"/></svg>`;
+}
+
 /** Tooltip text for a pin. */
 export const pinText = (p: MapPin) =>
   `${p.title}\n${p.host}\n${p.address}\n${PIN_LOOK[p.state].label}${p.gigId ? ` · Gig ID ${p.gigId}` : ""}${p.note ? ` · ${p.note}` : ""}`;
@@ -38,6 +46,9 @@ interface MapAreaValue {
   posted: Map<string, MapPin>;
   addPosted: (p: MapPin) => void;
   clearPosted: () => void;
+  /** The gig picked in the table or on the map (highlighted on both). */
+  focus: string | null;
+  setFocus: (id: string | null) => void;
 }
 
 const Ctx = createContext<MapAreaValue | null>(null);
@@ -49,11 +60,19 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const [posted, setPosted] = useState<Map<string, MapPin>>(new Map());
   const addPosted = (p: MapPin) => setPosted((m) => new Map(m).set(p.id, p));
   const clearPosted = () => setPosted(new Map());
-  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted }}>{children}</Ctx.Provider>;
+  const [focus, setFocus] = useState<string | null>(null);
+  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus }}>{children}</Ctx.Provider>;
 }
 
 /** Null outside the map page, so the panels still work on their own. */
 export const useMapArea = () => useContext(Ctx);
+
+/** Width of the settings panel when it's open (the map centres a picked pin in the part that shows). */
+export function panelCover(): number {
+  if (typeof document === "undefined") return 0;
+  const el = document.querySelector(".bg-panel:not(.closed)");
+  return el ? el.getBoundingClientRect().width : 0;
+}
 
 /** Whether a point lies inside a polygon (ray casting). */
 export function inPolygon(pt: LatLng, poly: LatLng[]): boolean {

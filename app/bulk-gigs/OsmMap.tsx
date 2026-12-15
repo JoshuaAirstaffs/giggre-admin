@@ -6,7 +6,7 @@
 // finished area to adjust it, generated gigs as pins.
 
 import { useEffect, useRef, useState } from "react";
-import { MAX_HANDLES, PIN_LOOK, pinText, type MapPin, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
+import { MAX_HANDLES, PIN_LOOK, panelCover, pinSvg, pinText, type MapPin, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
 import { loadLeaflet } from "./osmFallback";
 
 const AREA_COLOR = "#2563eb";
@@ -24,14 +24,19 @@ interface Props {
   pins: MapPin[];
   users: { id: string; name: string; email: string; lat: number; lng: number }[];
   userColor: string;
+  focus: string | null;
+  onPick: (id: string) => void;
 }
 
-export default function OsmMap({ view, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, users, userColor }: Props) {
+export default function OsmMap({ view, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, users, userColor, focus, onPick }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [L, setL] = useState<any>(null);
   const [error, setError] = useState("");
   const mapRef = useRef<any>(null);
   const layers = useRef<{ draft?: any; area?: any; pins?: any; circle?: any; users?: any }>({});
+  const markers = useRef<Map<string, any>>(new Map());
+  const pickRef = useRef(onPick);
+  pickRef.current = onPick;
   const circleRef = useRef(onCircle);
   circleRef.current = onCircle;
   const modeRef = useRef(mode);
@@ -138,11 +143,29 @@ export default function OsmMap({ view, drawing, mode, draft, onAddPoint, circle,
     const map = mapRef.current;
     if (!map || !L) return;
     layers.current.pins?.remove();
-    layers.current.pins = L.layerGroup(pins.map((g) =>
-      L.circleMarker([g.lat, g.lng], { radius: g.state === "posted" ? 7 : 5, weight: 2, color: "#fff", fillColor: PIN_LOOK[g.state].color, fillOpacity: 1 })
-        .bindTooltip(pinText(g).replace(/\n/g, "<br>")),
-    )).addTo(map);
-  }, [L, pins]);
+    markers.current = new Map();
+    layers.current.pins = L.layerGroup(pins.map((g) => {
+      const big = g.id === focus;
+      const m = L.marker([g.lat, g.lng], {
+        icon: L.divIcon({ className: big ? "bm-focus" : "", html: pinSvg(PIN_LOOK[g.state].color, big), iconSize: big ? [34, 46] : [22, 30], iconAnchor: big ? [17, 46] : [11, 30], tooltipAnchor: [0, big ? -40 : -26] }),
+        zIndexOffset: big ? 1000 : g.state === "posted" ? 100 : 0,
+      }).bindTooltip(pinText(g).replace(/\n/g, "<br>"), { direction: "top" });
+      m.on("click", () => pickRef.current(g.id));
+      markers.current.set(g.id, m);
+      return m;
+    })).addTo(map);
+    if (focus) markers.current.get(focus)?.openTooltip();
+  }, [L, pins, focus]);
+
+  // A picked gig comes into view, beside the settings panel when it's open.
+  useEffect(() => {
+    const map = mapRef.current;
+    const p = pins.find((x) => x.id === focus);
+    if (!map || !p) return;
+    map.setView([p.lat, p.lng], Math.max(map.getZoom(), 15), { animate: true });
+    const cover = panelCover();
+    if (cover) map.panBy([cover / 2, 0], { animate: true });
+  }, [L, focus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <>
