@@ -23,6 +23,7 @@ import { AREA_WORD, GEN_COUNTRIES, areasOf, placeInArea, type GenCountry } from 
 import { distanceM, generateGigs, minPay, takenKey, usableSkills, type GenGig, type GenHost } from "@/lib/genGigs";
 import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import { callRow } from "./bulkUi";
+import { inPolygon, polygonBounds, useMapArea } from "./mapArea";
 
 const MAX_GEN = 1000;
 /** Gigs posted at the same time (never two for one host at once). */
@@ -119,9 +120,18 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
   /** Philippine gigs: share written in Tagalog. */
   const [tagalogPct, setTagalogPct] = useState(80);
   const [daysAhead, setDaysAhead] = useState(60);
-  const [country, setCountry] = useState<Country>("PH");
+  // On the map page the country and the drawn area come from the map (mapArea.tsx).
+  const mapCtx = useMapArea();
+  const [ownCountry, setOwnCountry] = useState<Country>("PH");
+  const country: Country = mapCtx?.country ?? ownCountry;
+  const setCountry = mapCtx?.setCountry ?? setOwnCountry;
+  const drawn = mapCtx?.area ?? null;
   const [area, setArea] = useState(areasOf("PH")[0]);
+  // Keep the province / state valid when the map switches country.
+  useEffect(() => { if (!areasOf(country).includes(area)) setArea(areasOf(country)[0]); }, [country]); // eslint-disable-line react-hooks/exhaustive-deps
   const [gigs, setGigs] = useState<GenGig[]>([]);
+  // Show the generated gigs as pins on the map.
+  useEffect(() => { mapCtx?.setGigs(gigs); }, [gigs]); // eslint-disable-line react-hooks/exhaustive-deps
   const [status, setStatus] = useState<Map<string, St>>(new Map());
   const [photos, setPhotos] = useState<Map<string, Photo[]>>(new Map());
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -210,8 +220,11 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
 
       // Real places: each gig gets a random real street address in the
       // chosen province / state, at least 500 m from every other gig.
-      setBusy(`Looking up ${area}…`);
-      const { bounds, name: learned } = await areaBounds(country, area);
+      // A drawn area on the map wins over the province / state.
+      const where = drawn ? "the drawn area" : area;
+      setBusy(`Looking up ${where}…`);
+      const { bounds, name: learned } = drawn ? { bounds: polygonBounds(drawn), name: undefined } : await areaBounds(country, area);
+      const inside = (pt: { lat: number; lng: number }) => !drawn || inPolygon(pt, drawn);
       const used: { lat: number; lng: number }[] = [];
       const apart = (pt: { lat: number; lng: number }, more: { lat: number; lng: number }[] = []) =>
         used.every((u) => distanceM(u, pt) >= MIN_APART_M) && more.every((u) => distanceM(u, pt) >= MIN_APART_M);
@@ -225,16 +238,18 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
           // Most points near addresses already found (people live in towns, not
           // deserts or the sea), the rest anywhere in the area.
           const pt = used.length && Math.random() < NEAR_FOUND_SHARE ? randomPointNear(used[Math.floor(Math.random() * used.length)], NEAR_FOUND_M) : randomPointIn(bounds);
-          if (apart(pt, points)) points.push(pt);
+          if (inside(pt) && apart(pt, points)) points.push(pt);
         }
         if (!points.length) break;
         sent += points.length;
-        setBusy(`Finding street addresses in ${area}: ${list.length - pending.length}/${list.length}…`);
+        setBusy(`Finding street addresses in ${where}: ${list.length - pending.length}/${list.length}…`);
         let found: (GenPlace | null)[] = [];
         try { found = await addressesAt(points); } catch { lookupFailed = true; break; }
         for (const p of found) {
           if (!pending.length) break;
-          if (!p || !placeInArea(p.place, country, area, learned) || !apart(p)) continue;
+          if (!p) continue;
+          const ok = drawn ? inside(p) && (!p.place.countryCode || p.place.countryCode === country) : placeInArea(p.place, country, area, learned);
+          if (!ok || !apart(p)) continue;
           const g = pending.shift()!;
           used.push(p);
           Object.assign(g, { address: p.address, lat: p.lat, lng: p.lng, place: p.place });
@@ -247,7 +262,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
       if (left.size) {
         toast.warning(`${plural(left.size, "gig")} left out`, lookupFailed
           ? "An address lookup failed. Generate again to retry."
-          : `Not enough street addresses at least ${MIN_APART_M} m apart were found in ${area}. Try fewer gigs or a bigger ${AREA_WORD[country].toLowerCase()}.`);
+          : `Not enough street addresses at least ${MIN_APART_M} m apart were found in ${where}. Try fewer gigs or a bigger ${drawn ? "area" : AREA_WORD[country].toLowerCase()}.`);
       }
 
       setGigs(list);
@@ -405,16 +420,17 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
               This is the live app: real workers will see these gigs and can apply to them.</div>
           )}
           <div className="gg-row">
-            <label>Country
+            {!mapCtx && <label>Country
               <select className="wb-sort" style={{ marginLeft: 6 }} value={country} disabled={!!busy} onChange={(e) => { const c = e.target.value as Country; setCountry(c); setArea(areasOf(c)[0]); }}>
                 {(Object.keys(COUNTRIES) as Country[]).map((c) => <option key={c} value={c}>{COUNTRIES[c]} ({plural(inCountry(c), "host")})</option>)}
               </select>
-            </label>
-            <label>{AREA_WORD[country]}
+            </label>}
+            {mapCtx && <span>{COUNTRIES[country]} ({plural(inCountry(country), "host")})</span>}
+            {drawn ? <span className="wb-chip new">Area drawn on the map</span> : <label>{AREA_WORD[country]}
               <select className="wb-sort" style={{ marginLeft: 6 }} value={area} disabled={!!busy} onChange={(e) => setArea(e.target.value)}>
                 {areasOf(country).map((a) => <option key={a} value={a}>{a}</option>)}
               </select>
-            </label>
+            </label>}
             {country === "PH" && (
               <label>Tagalog <input type="range" min={0} max={100} step={10} value={tagalogPct} disabled={!!busy}
                 onChange={(e) => setTagalogPct(Number(e.target.value))} style={{ width: 110, verticalAlign: "middle" }} /> {tagalogPct}% of gigs</label>
@@ -441,7 +457,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
             </label>
           </div>
           <div className="gg-row" style={{ marginTop: 4 }}>
-            <span className="wb-note">Gigs go to the chosen hosts in {COUNTRIES[country]} (hosts can only post in their own country), each at a random real street address in {area}, at least {MIN_APART_M} m apart.</span>
+            <span className="wb-note">Gigs go to the chosen hosts in {COUNTRIES[country]} (hosts can only post in their own country), each at a random real street address in {drawn ? "the area drawn on the map" : area}, at least {MIN_APART_M} m apart.</span>
             {unverified.length > 0 && (
               <span className="wb-note">
                 {plural(unverified.length - blocked.length, "unverified host")}: pay kept under their limit
