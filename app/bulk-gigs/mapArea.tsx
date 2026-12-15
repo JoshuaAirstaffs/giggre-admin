@@ -14,10 +14,10 @@ export type PinState = "ready" | "posting" | "posted" | "duplicate" | "failed";
 export interface MapPin { id: string; lat: number; lng: number; title: string; host: string; address: string; state: PinState; gigId?: string; note?: string }
 
 export const PIN_LOOK: Record<PinState, { color: string; label: string }> = {
-  ready: { color: "#94a3b8", label: "Generated, not posted" },
-  posting: { color: "#f59e0b", label: "Posting" },
+  ready: { color: "#f97316", label: "Generated, not posted" },
+  posting: { color: "#2563eb", label: "Posting" },
   posted: { color: "#16a34a", label: "Posted" },
-  duplicate: { color: "#f97316", label: "Already posted" },
+  duplicate: { color: "#a16207", label: "Already posted" },
   failed: { color: "#dc2626", label: "Failed" },
 };
 
