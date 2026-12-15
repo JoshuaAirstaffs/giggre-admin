@@ -5,6 +5,7 @@
 // generated gigs as pins. The Generate panel reads the area (mapArea.tsx).
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { APIProvider, AdvancedMarker, ColorScheme, Map, useMap } from "@vis.gl/react-google-maps";
 import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
@@ -133,6 +134,8 @@ export default function BulkMap() {
   const { theme } = useTheme();
   const ctx = useMapArea();
   const [drawing, setDrawing] = useState(false);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => { setSlot(document.getElementById("bg-area-slot")); }, []);
   const [draft, setDraft] = useState<LatLng[]>([]);
   const [mode, setMode] = useState<DrawMode>("circle");
   const [circle, setCircle] = useState<CircleDraft | null>(null);
@@ -211,66 +214,9 @@ export default function BulkMap() {
     if (radiusM >= 50) { placeArea(circleToPolygon(center, radiusM)); setDrawing(false); }
   };
 
-  return (
-    <div className="bm-wrap">
-      <style>{`
-        .bm-wrap { position: absolute; inset: 0; }
-        .bm-card { position: absolute; z-index: 5; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.16); }
-        .bm-tools { top: 14px; left: 14px; padding: 10px; display: flex; flex-direction: column; gap: 8px; max-width: 300px; }
-        .bm-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-        .bm-seg button { font: inherit; font-size: 12.5px; padding: 6px 12px; border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; }
-        .bm-seg button.on { background: var(--blue); color: #fff; }
-        .bm-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-        .bm-btn { display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: 12.5px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-primary); cursor: pointer; }
-        .bm-btn:disabled { opacity: .5; cursor: default; }
-        .bm-btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
-        .bm-note { font-size: 11.5px; color: var(--text-secondary); line-height: 1.45; margin: 0; }
-        .bm-pin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); }
-        .bm-legend { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--text-secondary); border-top: 1px solid var(--border); padding-top: 8px; }
-        .bm-legend span { display: inline-flex; align-items: center; gap: 6px; }
-        .bm-legend i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); display: inline-block; }
-        .bm-link { align-self: flex-start; font: inherit; font-size: 11.5px; color: var(--blue); background: none; border: 0; padding: 0; cursor: pointer; margin-top: 2px; }
-        .bm-focus { animation: bm-bounce .6s ease 2; transform-origin: bottom center; }
-        @keyframes bm-bounce { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-10px); } }
-        .bm-nokey { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--text-secondary); font-size: 13px; background: var(--bg-elevated); }
-      `}</style>
-
-      {API_KEY ? (
-        <APIProvider apiKey={API_KEY}>
-          <Map
-            key={theme}
-            mapId={MAP_ID}
-            defaultCenter={VIEW.PH.center}
-            defaultZoom={VIEW.PH.zoom}
-            gestureHandling="greedy"
-            disableDefaultUI
-            zoomControl
-            disableDoubleClickZoom={drawing}
-            colorScheme={theme === "dark" ? ColorScheme.DARK : ColorScheme.LIGHT}
-            style={{ width: "100%", height: "100%" }}
-          >
-            <CountryView jump={jump} />
-            <FocusView pin={pins.find((p) => p.id === ctx.focus) ?? null} />
-            <AreaLayer drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} />
-            {online.users.map((u) => (
-              <AdvancedMarker key={`u_${u.id}`} position={{ lat: u.lat, lng: u.lng }} title={`Online: ${u.name || u.email}`} zIndex={0}>
-                <div className="bm-pin" style={{ background: USER_COLOR, borderRadius: 3 }} />
-              </AdvancedMarker>
-            ))}
-            {pins.map((g) => (
-              <AdvancedMarker key={g.id} position={{ lat: g.lat, lng: g.lng }} title={pinText(g)}
-                zIndex={g.id === ctx.focus ? 10 : g.state === "posted" ? 2 : 1} onClick={() => ctx.setFocus(g.id)}>
-                <div className={g.id === ctx.focus ? "bm-focus" : ""} dangerouslySetInnerHTML={{ __html: pinSvg(PIN_LOOK[g.state].color, g.id === ctx.focus) }} />
-              </AdvancedMarker>
-            ))}
-          </Map>
-        </APIProvider>
-      ) : (
-        // No Google key (local testing): OpenStreetMap instead, same tools.
-        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={pins} users={online.users} userColor={USER_COLOR} focus={ctx.focus} onPick={ctx.setFocus} />
-      )}
-
-      <div className="bm-card bm-tools">
+  // The area tools live in the Create gig simulation panel (one place for everything).
+  const tools = (
+      <div className={`bm-card bm-tools${slot ? " in-panel" : ""}`}>
         <div className="bm-row" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
           {area ? <>Area in <b style={{ color: "var(--text-primary)" }}>{GEN_COUNTRIES[country]}</b> ·</> : "Go to"}
           {(Object.keys(GEN_COUNTRIES) as GenCountry[]).map((c) => (
@@ -348,6 +294,69 @@ export default function BulkMap() {
           </div>
         )}
       </div>
+  );
+
+  return (
+    <div className="bm-wrap">
+      <style>{`
+        .bm-wrap { position: absolute; inset: 0; }
+        .bm-card { position: absolute; z-index: 5; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.16); }
+        .bm-tools { top: 14px; left: 14px; padding: 10px; display: flex; flex-direction: column; gap: 8px; max-width: 300px; }
+        .bm-tools.in-panel { position: static; max-width: none; box-shadow: none; padding: 14px; }
+        .bm-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+        .bm-seg button { font: inherit; font-size: 12.5px; padding: 6px 12px; border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; }
+        .bm-seg button.on { background: var(--blue); color: #fff; }
+        .bm-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+        .bm-btn { display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: 12.5px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-primary); cursor: pointer; }
+        .bm-btn:disabled { opacity: .5; cursor: default; }
+        .bm-btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+        .bm-note { font-size: 11.5px; color: var(--text-secondary); line-height: 1.45; margin: 0; }
+        .bm-pin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); }
+        .bm-legend { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--text-secondary); border-top: 1px solid var(--border); padding-top: 8px; }
+        .bm-legend span { display: inline-flex; align-items: center; gap: 6px; }
+        .bm-legend i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); display: inline-block; }
+        .bm-link { align-self: flex-start; font: inherit; font-size: 11.5px; color: var(--blue); background: none; border: 0; padding: 0; cursor: pointer; margin-top: 2px; }
+        .bm-focus { animation: bm-bounce .6s ease 2; transform-origin: bottom center; }
+        @keyframes bm-bounce { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-10px); } }
+        .bm-nokey { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--text-secondary); font-size: 13px; background: var(--bg-elevated); }
+      `}</style>
+
+      {API_KEY ? (
+        <APIProvider apiKey={API_KEY}>
+          <Map
+            key={theme}
+            mapId={MAP_ID}
+            defaultCenter={VIEW.PH.center}
+            defaultZoom={VIEW.PH.zoom}
+            gestureHandling="greedy"
+            disableDefaultUI
+            zoomControl
+            disableDoubleClickZoom={drawing}
+            colorScheme={theme === "dark" ? ColorScheme.DARK : ColorScheme.LIGHT}
+            style={{ width: "100%", height: "100%" }}
+          >
+            <CountryView jump={jump} />
+            <FocusView pin={pins.find((p) => p.id === ctx.focus) ?? null} />
+            <AreaLayer drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} />
+            {online.users.map((u) => (
+              <AdvancedMarker key={`u_${u.id}`} position={{ lat: u.lat, lng: u.lng }} title={`Online: ${u.name || u.email}`} zIndex={0}>
+                <div className="bm-pin" style={{ background: USER_COLOR, borderRadius: 3 }} />
+              </AdvancedMarker>
+            ))}
+            {pins.map((g) => (
+              <AdvancedMarker key={g.id} position={{ lat: g.lat, lng: g.lng }} title={pinText(g)}
+                zIndex={g.id === ctx.focus ? 10 : g.state === "posted" ? 2 : 1} onClick={() => ctx.setFocus(g.id)}>
+                <div className={g.id === ctx.focus ? "bm-focus" : ""} dangerouslySetInnerHTML={{ __html: pinSvg(PIN_LOOK[g.state].color, g.id === ctx.focus) }} />
+              </AdvancedMarker>
+            ))}
+          </Map>
+        </APIProvider>
+      ) : (
+        // No Google key (local testing): OpenStreetMap instead, same tools.
+        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={pins} users={online.users} userColor={USER_COLOR} focus={ctx.focus} onPick={ctx.setFocus} />
+      )}
+
+      {slot ? createPortal(tools, slot) : tools}
     </div>
   );
 }

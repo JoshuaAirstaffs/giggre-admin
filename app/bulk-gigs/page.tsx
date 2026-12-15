@@ -30,7 +30,7 @@ export default function BulkGigsPage() {
         .bg-fab { position: absolute; top: 14px; right: 14px; z-index: 6; display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; font-weight: 600;
           padding: 9px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-primary); cursor: pointer; box-shadow: 0 6px 24px rgba(0,0,0,.16); }
         .bg-fab:hover { border-color: var(--blue); color: var(--blue); }
-        .bg-panel { position: absolute; top: 0; right: 0; bottom: 0; z-index: 7; width: min(860px, 100%); background: var(--bg-base); border-left: 1px solid var(--border);
+        .bg-panel { position: absolute; top: 0; right: 0; bottom: 0; z-index: 7; width: min(760px, 100%); background: var(--bg-base); border-left: 1px solid var(--border);
           box-shadow: -10px 0 30px rgba(0,0,0,.18); display: flex; flex-direction: column; transition: transform .22s ease; }
         .bg-panel.closed { transform: translateX(105%); pointer-events: none; }
         .bg-panel-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--bg-surface); }
@@ -54,6 +54,8 @@ export default function BulkGigsPage() {
               <button type="button" className="bg-x" onClick={() => setPanel(false)} aria-label="Close settings"><X size={18} /></button>
             </div>
             <div className="bg-panel-body">
+              {/* The map's area tools (BulkMap) appear here. */}
+              <div id="bg-area-slot" />
               <GigWorkbook />
             </div>
           </aside>
