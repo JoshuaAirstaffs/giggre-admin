@@ -60,7 +60,7 @@ function zoneOffsetMin(zone: string, ms: number): number {
 /** A simulation's time zone: Manila for PH, US Central for US. */
 export const simZone = (country: "PH" | "US") => (country === "PH" ? "Asia/Manila" : "America/Chicago");
 /** The generator picks times (7 am–6 pm) on this computer's clock; they're moved to the simulation's own time zone. */
-function toZone(ms: number, zone: string): number {
+export function toZone(ms: number, zone: string): number {
   const here = -new Date(ms).getTimezoneOffset();
   return ms + (here - zoneOffsetMin(zone, ms)) * 60_000;
 }
