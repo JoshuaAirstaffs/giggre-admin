@@ -71,12 +71,18 @@ interface MapAreaValue {
   /** The open simulation's gigs on the map. */
   simPins: MapPin[];
   setSimPins: (p: MapPin[]) => void;
+  /** Every simulation's area, outlined on the map. */
+  simAreas: SimArea[];
+  setSimAreas: (a: SimArea[]) => void;
   /** Gigs just posted by Generate gigs go to the open simulation, or start a new one. */
   posted$: { emit: (ids: string[], places: { city?: string; province?: string; region?: string }[]) => void; on: (fn: (ids: string[], places: { city?: string; province?: string; region?: string }[]) => void) => void };
   /** The gig picked in the table or on the map (highlighted on both). */
   focus: string | null;
   setFocus: (id: string | null) => void;
 }
+
+/** A simulation's area on the map. */
+export interface SimArea { id: string; name: string; area: LatLng[] }
 
 const Ctx = createContext<MapAreaValue | null>(null);
 
@@ -95,12 +101,13 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const useHostsRef = useRef<(ids: string[]) => void>(() => {});
   const [activeSimId, setActiveSimId] = useState<string | null>(null);
   const [simPins, setSimPins] = useState<MapPin[]>([]);
+  const [simAreas, setSimAreas] = useState<SimArea[]>([]);
   type PostedFn = (ids: string[], places: { city?: string; province?: string; region?: string }[]) => void;
   const postedRef = useRef<PostedFn>(() => {});
   const posted$ = useRef({ emit: ((ids, places) => postedRef.current(ids, places)) as PostedFn, on: (fn: PostedFn) => { postedRef.current = fn; } }).current;
   const hostApi = useRef({ use: (ids: string[]) => useHostsRef.current(ids), set: (fn: (ids: string[]) => void) => { useHostsRef.current = fn; } }).current;
   return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus,
-    hostPool, setHostPool, chosenHosts, setChosenHosts, hostsBusy, setHostsBusy, hostApi, activeSimId, setActiveSimId, simPins, setSimPins, posted$ }}>{children}</Ctx.Provider>;
+    hostPool, setHostPool, chosenHosts, setChosenHosts, hostsBusy, setHostsBusy, hostApi, activeSimId, setActiveSimId, simPins, setSimPins, simAreas, setSimAreas, posted$ }}>{children}</Ctx.Provider>;
 }
 
 /** Null outside the map page, so the panels still work on their own. */

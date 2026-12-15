@@ -6,10 +6,11 @@
 // finished area to adjust it, generated gigs as pins.
 
 import { useEffect, useRef, useState } from "react";
-import { MAX_HANDLES, PIN_LOOK, panelCover, pinSvg, pinText, type MapPin, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
+import { PIN_LOOK, type SimArea, panelCover, pinSvg, pinText, type MapPin, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
 import { loadLeaflet } from "./osmFallback";
 
 const AREA_COLOR = "#2563eb";
+const SIM_AREA_COLOR = "#0891b2";
 
 interface Props {
   view: { center: LatLng; zoom: number };
@@ -24,18 +25,21 @@ interface Props {
   area: LatLng[] | null;
   setArea: (a: LatLng[] | null) => void;
   pins: MapPin[];
+  /** Saved simulations' areas (dashed); `skipArea` is the open one, drawn as `area`. */
+  simAreas: SimArea[];
+  skipArea: string | null;
   users: { id: string; name: string; email: string; lat: number; lng: number }[];
   userColor: string;
   focus: string | null;
   onPick: (id: string) => void;
 }
 
-export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, users, userColor, focus, onPick }: Props) {
+export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, simAreas, skipArea, users, userColor, focus, onPick }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [L, setL] = useState<any>(null);
   const [error, setError] = useState("");
   const mapRef = useRef<any>(null);
-  const layers = useRef<{ draft?: any; area?: any; pins?: any; circle?: any; users?: any }>({});
+  const layers = useRef<{ draft?: any; area?: any; pins?: any; circle?: any; users?: any; sims?: any }>({});
   const markers = useRef<Map<string, any>>(new Map());
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
@@ -106,27 +110,27 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
       : undefined;
   }, [L, drawing, draft]);
 
-  // The finished area, with a draggable handle on each corner.
+  // The finished area: just its outline (no corner dots).
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !L) return;
     layers.current.area?.remove();
-    layers.current.area = undefined;
-    if (!area) return;
-    const poly = L.polygon(area.map((p) => [p.lat, p.lng]), { color: AREA_COLOR, weight: 2, fillOpacity: 0.12, interactive: false });
-    const handle = L.divIcon({ className: "", html: `<div style="width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid ${AREA_COLOR}"></div>`, iconSize: [12, 12], iconAnchor: [6, 6] });
-    const corners = area.length > MAX_HANDLES ? [] : area.map((p, i) => {
-      const m = L.marker([p.lat, p.lng], { draggable: true, icon: handle });
-      m.on("drag", () => { const ll = poly.getLatLngs()[0]; ll[i] = m.getLatLng(); poly.setLatLngs(ll); });
-      m.on("dragend", () => {
-        const next = [...area];
-        next[i] = { lat: m.getLatLng().lat, lng: m.getLatLng().lng };
-        setArea(next);
-      });
-      return m;
-    });
-    layers.current.area = L.layerGroup([poly, ...corners]).addTo(map);
+    layers.current.area = area
+      ? L.polygon(area.map((p) => [p.lat, p.lng]), { color: AREA_COLOR, weight: 2, fillOpacity: 0.12, interactive: false }).addTo(map)
+      : undefined;
   }, [L, JSON.stringify(area)]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Saved simulations' areas: dashed outlines, the name on hover. While
+  // drawing they let clicks through, so a new area can go over them.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !L) return;
+    layers.current.sims?.remove();
+    layers.current.sims = L.layerGroup(simAreas.filter((a) => a.id !== skipArea).map((a) => {
+      const poly = L.polygon(a.area.map((p) => [p.lat, p.lng]), { color: SIM_AREA_COLOR, weight: 2, dashArray: "6 6", fillOpacity: 0.06, interactive: !drawing });
+      return drawing ? poly : poly.bindTooltip(a.name, { sticky: true, direction: "top" });
+    })).addTo(map);
+  }, [L, simAreas, skipArea, drawing]);
 
   // Online users (under the gig pins).
   useEffect(() => {

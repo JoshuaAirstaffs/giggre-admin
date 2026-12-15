@@ -109,6 +109,11 @@ export default function SimCards() {
     });
   });
 
+  // Every simulation's area outlined on the map.
+  useEffect(() => {
+    ctx?.setSimAreas((sims ?? []).filter((s) => s.area?.length >= 3).map((s) => ({ id: s.id, name: s.name, area: s.area })));
+  }, [sims]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Every simulation's live gigs on the map (straight from the database), plus
   // the ones that just went, briefly, so each change shows on the map.
   useEffect(() => {

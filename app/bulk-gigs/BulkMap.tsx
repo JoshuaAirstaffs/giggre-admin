@@ -10,7 +10,7 @@ import { APIProvider, AdvancedMarker, ColorScheme, Map, useMap } from "@vis.gl/r
 import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
-import { MAX_HANDLES, PIN_LOOK, areaCenter, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, pinText, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState } from "./mapArea";
+import { PIN_LOOK, areaCenter, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, pinText, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
 import { distanceM } from "@/lib/genGigs";
 import OsmMap from "./OsmMap";
 import { useOnlineUsers } from "./onlineWorkers";
@@ -25,6 +25,7 @@ const VIEW: Record<GenCountry, { center: LatLng; zoom: number }> = {
   US: { center: { lat: 39.5, lng: -98.35 }, zoom: 4 },
 };
 const AREA_COLOR = "#2563eb";
+const SIM_AREA_COLOR = "#0891b2";
 
 /** Brings a picked gig into view, beside the settings panel when it's open. */
 function FocusView({ pin }: { pin: MapPin | null }) {
@@ -114,19 +115,33 @@ function AreaLayer({ drawing, mode, draft, onAddPoint, circle, onCircle }: {
     polyRef.current = null;
     if (!area) return;
     const poly = new google.maps.Polygon({
-      paths: area, editable: area.length <= MAX_HANDLES, clickable: false,
+      paths: area, editable: false, clickable: false,
       strokeColor: AREA_COLOR, strokeWeight: 2, fillColor: AREA_COLOR, fillOpacity: 0.12, map,
     });
     polyRef.current = poly;
-    const sync = () => setArea(poly.getPath().getArray().map((p) => ({ lat: p.lat(), lng: p.lng() })));
-    const path = poly.getPath();
-    // A corner dragged ends with one set_at; re-creating the polygon then is fine.
-    const ls = [path.addListener("set_at", sync), path.addListener("insert_at", sync)];
-    return () => { ls.forEach((l) => l.remove()); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, JSON.stringify(area)]);
 
   useEffect(() => () => { lineRef.current?.setMap(null); polyRef.current?.setMap(null); circleRef.current?.setMap(null); }, []);
+  return null;
+}
+
+/** Every simulation's area as a dashed outline, its name on hover (the open one is drawn as the area). */
+function SimAreasLayer({ areas, skip, drawing }: { areas: SimArea[]; skip: string | null; drawing: boolean }) {
+  const map = useMap();
+  useEffect(() => {
+    if (!map) return;
+    const dash = { path: "M 0,-1 0,1", strokeOpacity: 1, strokeWeight: 2, scale: 2 };
+    const made = areas.filter((a) => a.id !== skip).flatMap((a) => {
+      const fill = new google.maps.Polygon({ paths: a.area, strokeOpacity: 0, fillColor: SIM_AREA_COLOR, fillOpacity: 0.06, map, clickable: !drawing });
+      const line = new google.maps.Polyline({ path: [...a.area, a.area[0]], strokeOpacity: 0, strokeColor: SIM_AREA_COLOR, icons: [{ icon: dash, offset: "0", repeat: "10px" }], map, clickable: false });
+      const tip = new google.maps.InfoWindow({ content: a.name, disableAutoPan: true });
+      fill.addListener("mouseover", () => { tip.setPosition(areaCenter(a.area)); tip.open({ map }); });
+      fill.addListener("mouseout", () => tip.close());
+      return [fill, line, tip] as const;
+    });
+    return () => made.forEach((o) => (o instanceof google.maps.InfoWindow ? o.close() : o.setMap(null)));
+  }, [map, areas, skip, drawing]);
   return null;
 }
 
@@ -252,7 +267,7 @@ export default function BulkMap() {
             </div>
             <p className="bm-note">
               {area
-                ? <>Generated gigs go only inside the blue area (~{polygonKm2(area) < 10 ? polygonKm2(area).toFixed(1) : Math.round(polygonKm2(area)).toLocaleString()} km²). Recommended: <b>~{recommendedGigs(polygonKm2(area)).toLocaleString()} gigs</b>. {area.length <= MAX_HANDLES ? "Drag a corner to adjust." : "Make a new circle to change it."}</>
+                ? <>Generated gigs go only inside the blue area (~{polygonKm2(area) < 10 ? polygonKm2(area).toFixed(1) : Math.round(polygonKm2(area)).toLocaleString()} km²). Recommended: <b>~{recommendedGigs(polygonKm2(area)).toLocaleString()} gigs</b>. To change it, make a new circle or drawing. Dashed outlines are your saved simulations.</>
                 : <><b>Circle</b>: press and drag on the map. <b>Draw</b>: click the corners. Gigs then go only inside it. Without one, the province / state in the Generate panel is used.</>}
             </p>
           </>
@@ -344,6 +359,7 @@ export default function BulkMap() {
           >
             <CountryView jump={jump} />
             <FocusView pin={pins.find((p) => p.id === ctx.focus) ?? null} />
+            <SimAreasLayer areas={ctx.simAreas} skip={ctx.activeSimId} drawing={drawing} />
             <AreaLayer drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} />
             {online.users.map((u) => (
               <AdvancedMarker key={`u_${u.id}`} position={{ lat: u.lat, lng: u.lng }} title={`Online: ${u.name || u.email}`} zIndex={0}>
@@ -360,7 +376,7 @@ export default function BulkMap() {
         </APIProvider>
       ) : (
         // No Google key (local testing): OpenStreetMap instead, same tools.
-        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={pins} users={online.users} userColor={USER_COLOR} focus={ctx.focus} onPick={ctx.setFocus} />
+        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={pins} simAreas={ctx.simAreas} skipArea={ctx.activeSimId} users={online.users} userColor={USER_COLOR} focus={ctx.focus} onPick={ctx.setFocus} />
       )}
 
       {slot ? createPortal(tools, slot) : tools}
