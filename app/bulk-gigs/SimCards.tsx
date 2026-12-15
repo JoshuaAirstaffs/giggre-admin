@@ -8,7 +8,7 @@
 // While a simulation runs, this page makes its changes on schedule (simEngine).
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, FastForward, Loader2, MapPinned, Minus, Pause, Play, Plus, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronUp, FastForward, Settings2, Loader2, MapPinned, Minus, Pause, Play, Plus, Trash2, X } from "lucide-react";
 import { toast } from "@/components/ui/Toaster";
 import { ConfirmDialog } from "@/components/ui/Modal";
 import { GEN_COUNTRIES } from "@/lib/genAreas";
@@ -30,6 +30,9 @@ export default function SimCards() {
   const [live, setLive] = useState<Map<string, SimGig[]>>(new Map());
   const [busy, setBusy] = useState<Map<string, string>>(new Map());
   const [collapsed, setCollapsed] = useState(false);
+  /** Cards with their settings shown (each card has its own; several can be open). */
+  const [editing, setEditing] = useState<Set<string>>(new Set());
+  const toggleEdit = (id: string) => setEditing((e) => { const n = new Set(e); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const [confirmDel, setConfirmDel] = useState<Simulation | null>(null);
   const [, setNow] = useState(0);
   /** Gigs that just came or went, for the map's glow (~2 s). */
@@ -243,7 +246,10 @@ export default function SimCards() {
               const next = s.running && s.lastTickAt ? Math.max(0, Math.round((s.lastTickAt + s.settings.everyMin * 60_000 - Date.now()) / 1000)) : null;
               return (
                 <div key={s.id} className={`sc-card${isOpen ? " on" : ""}`}>
-                  <h4><span className="sc-dot" style={{ background: s.running ? "#16a34a" : "#94a3b8" }} /> {s.name}</h4>
+                  <h4><span className="sc-dot" style={{ background: s.running ? "#16a34a" : "#94a3b8" }} />
+                    {editing.has(s.id)
+                      ? <input className="sc-num" style={{ width: "100%", fontWeight: 600 }} defaultValue={s.name} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== s.name) simApi.update(s.id, { name: v }).then(putSim).catch((er) => toast.error("Couldn't rename", er.message)); }} />
+                      : s.name}</h4>
                   <span>{GEN_COUNTRIES[s.country]} · <b style={{ color: "var(--text-primary)" }}>{count ?? "…"}</b> / {s.settings.target} gigs{taken ? ` · ${taken} with applicants` : ""}</span>
                   <span>{s.running ? <>Running · next change {next == null ? "soon" : next > 60 ? `in ${Math.round(next / 60)} min` : `in ${next}s`}</> : "Paused"} · last {s.lastChange ?? "—"} {ago(s.lastTickAt)}</span>
                   {b && <span style={{ color: "var(--blue)" }}><Loader2 size={11} className="wb-spin" /> {b}</span>}
@@ -256,9 +262,10 @@ export default function SimCards() {
                       : <button type="button" className="sc-btn go" disabled={!!b} onClick={() => setRunning(s, true)}><Play size={12} /> Run</button>}
                     <button type="button" className="sc-btn" disabled={!!b} title="Make one change now" onClick={() => step(s).then((c) => toast.info(`"${s.name}": ${c}`)).catch((e) => toast.error("Couldn't change", e.message))}><FastForward size={12} /> Step</button>
                     <button type="button" className={`sc-btn${isOpen ? " blue" : ""}`} onClick={() => open(s)}>{isOpen ? <><X size={12} /> Close</> : <><MapPinned size={12} /> Open</>}</button>
+                    <button type="button" className={`sc-btn${editing.has(s.id) ? " blue" : ""}`} title="This simulation's settings" onClick={() => toggleEdit(s.id)}><Settings2 size={12} /></button>
                     <button type="button" className="sc-btn" disabled={!!b} title="Delete the simulation and its gigs" onClick={() => setConfirmDel(s)}><Trash2 size={12} /></button>
                   </div>
-                  {isOpen && (
+                  {editing.has(s.id) && (
                     <>
                       <div className="sc-row">
                         Target <input className="sc-num" type="number" min={1} defaultValue={s.settings.target} onBlur={(e) => saveSettings(s, { target: Number(e.target.value) })} />
@@ -271,9 +278,9 @@ export default function SimCards() {
                       <div className="sc-row">
                         <button type="button" className="sc-btn" disabled={!!b} onClick={() => more(s, 5)}><Plus size={12} /> 5 gigs</button>
                         <button type="button" className="sc-btn" disabled={!!b} onClick={() => fewer(s, 5)}><Minus size={12} /> 5 gigs</button>
-                        {areaChanged(s) && <button type="button" className="sc-btn blue" disabled={!!b} onClick={() => takeArea(s)}>Use the new area</button>}
+                        {isOpen && areaChanged(s) && <button type="button" className="sc-btn blue" disabled={!!b} onClick={() => takeArea(s)}>Use the new area</button>}
                       </div>
-                      <span style={{ fontSize: 11 }}>More gigs: Create gig simulation → Generate → Post adds them here. Redraw the area (same country) and click <b>Use the new area</b> to move gigs into it.</span>
+                      <span style={{ fontSize: 11 }}>Saved for this simulation only. To change its area: <b>Open</b> it, draw the new area (same country), then <b>Use the new area</b>.</span>
                     </>
                   )}
                 </div>
