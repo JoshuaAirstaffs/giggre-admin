@@ -12,11 +12,11 @@ import { ChevronDown, ChevronUp, FastForward, Loader2, MapPinned, Minus, Pause, 
 import { toast } from "@/components/ui/Toaster";
 import { ConfirmDialog } from "@/components/ui/Modal";
 import { GEN_COUNTRIES } from "@/lib/genAreas";
-import { addGigs, isLive, removeGigs, simApi, tick, type SimGig, type Simulation } from "./simEngine";
+import { addGigs, isLive, prepare, readyCount, removeGigs, simApi, tick, type SimGig, type Simulation } from "./simEngine";
 import { inPolygon, useMapArea } from "./mapArea";
 
-/** How often the page checks whether a running simulation is due. */
-const CHECK_MS = 15_000;
+/** How often the page checks whether a running simulation is due (and redraws the countdown). */
+const CHECK_MS = 1000;
 
 const ago = (ms: number | null) => {
   if (!ms) return "never";
@@ -34,7 +34,17 @@ export default function SimCards() {
   const [, setNow] = useState(0);
   /** Gigs that just came or went, for the map's glow (~2 s). */
   const [flash, setFlash] = useState<Map<string, { kind: "new" | "gone"; gig: SimGig }>>(new Map());
-  const FLASH_MS = 2500;
+  /** New gigs glow 2 s; gone ones fly up red (~1.2 s). */
+  const FLASH_MS = 2000;
+  // Next changes got ready in the background: which simulation is being prepared.
+  const [preparing, setPreparing] = useState<string | null>(null);
+  const prepRef = useRef(false);
+  const prepNext = async (s: Simulation) => {
+    if (prepRef.current) return;
+    prepRef.current = true; setPreparing(s.id);
+    try { await prepare(s, liveRef.current.get(s.id) ?? []); } catch { /* tried again later */ }
+    finally { prepRef.current = false; setPreparing(null); }
+  };
   const running = useRef(false);
 
   const setBusyFor = (id: string, msg: string) => setBusy((m) => { const n = new Map(m); if (msg) n.set(id, msg); else n.delete(id); return n; });
@@ -123,7 +133,12 @@ export default function SimCards() {
       setNow(Date.now());
       if (running.current || !sims) return;
       const due = sims.find((s) => s.running && !busy.has(s.id) && (!s.lastTickAt || Date.now() - s.lastTickAt >= s.settings.everyMin * 60_000));
-      if (!due) return;
+      if (!due) {
+        // Meanwhile, get the next change of a running simulation ready.
+        const todo = sims.find((s) => s.running && !busy.has(s.id) && readyCount(s) < s.settings.changeMax * 2);
+        if (todo && !prepRef.current) prepNext(todo);
+        return;
+      }
       running.current = true;
       try { await step(due); } catch (e: any) { toast.error(`Simulation "${due.name}" couldn't change`, e.message); }
       finally { running.current = false; }
@@ -229,6 +244,9 @@ export default function SimCards() {
                   <span>{GEN_COUNTRIES[s.country]} · <b style={{ color: "var(--text-primary)" }}>{count ?? "…"}</b> / {s.settings.target} gigs{taken ? ` · ${taken} with applicants` : ""}</span>
                   <span>{s.running ? <>Running · next change {next == null ? "soon" : next > 60 ? `in ${Math.round(next / 60)} min` : `in ${next}s`}</> : "Paused"} · last {s.lastChange ?? "—"} {ago(s.lastTickAt)}</span>
                   {b && <span style={{ color: "var(--blue)" }}><Loader2 size={11} className="wb-spin" /> {b}</span>}
+                  {s.running && !b && (preparing === s.id
+                    ? <span><Loader2 size={11} className="wb-spin" /> Getting the next change ready…</span>
+                    : readyCount(s) > 0 && <span style={{ color: "var(--green, #16a34a)" }}>Next change ready ({readyCount(s)} spots)</span>)}
                   <div className="sc-row">
                     {s.running
                       ? <button type="button" className="sc-btn" disabled={!!b} onClick={() => setRunning(s, false)}><Pause size={12} /> Pause</button>

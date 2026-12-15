@@ -149,7 +149,7 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     layers.current.pins = L.layerGroup(pins.map((g) => {
       const big = g.id === focus;
       const m = L.marker([g.lat, g.lng], {
-        icon: L.divIcon({ className: [big ? "bm-focus" : "", g.flash ? `bm-glow-${g.flash}` : ""].join(" "), html: pinSvg(PIN_LOOK[g.state].color, big), iconSize: big ? [34, 46] : [22, 30], iconAnchor: big ? [17, 46] : [11, 30], tooltipAnchor: [0, big ? -40 : -26] }),
+        icon: L.divIcon({ className: "", html: `<div class="${[big ? "bm-focus" : "", g.flash ? `bm-glow-${g.flash}` : ""].join(" ")}">${pinSvg(g.flash === "gone" ? "#dc2626" : PIN_LOOK[g.state].color, big)}</div>`, iconSize: big ? [34, 46] : [22, 30], iconAnchor: big ? [17, 46] : [11, 30], tooltipAnchor: [0, big ? -40 : -26] }),
         zIndexOffset: big ? 1000 : g.state === "posted" ? 100 : 0,
       }).bindTooltip(pinText(g).replace(/\n/g, "<br>"), { direction: "top" });
       m.on("click", () => pickRef.current(g.id));

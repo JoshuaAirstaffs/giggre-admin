@@ -317,10 +317,12 @@ export default function BulkMap() {
         .bm-legend span { display: inline-flex; align-items: center; gap: 6px; }
         .bm-legend i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); display: inline-block; }
         .bm-link { align-self: flex-start; font: inherit; font-size: 11.5px; color: var(--blue); background: none; border: 0; padding: 0; cursor: pointer; margin-top: 2px; }
-        .bm-glow-new { animation: bm-glow-new 2.4s ease-out; border-radius: 50%; }
-        .bm-glow-gone { animation: bm-glow-gone 2.4s ease-out forwards; }
-        @keyframes bm-glow-new { 0% { transform: scale(1.6); filter: drop-shadow(0 0 10px #22c55e) drop-shadow(0 0 18px #22c55e); } 60% { filter: drop-shadow(0 0 8px #22c55e); } 100% { transform: scale(1); filter: none; } }
-        @keyframes bm-glow-gone { 0% { filter: drop-shadow(0 0 10px #ef4444) drop-shadow(0 0 16px #ef4444); opacity: 1; } 70% { opacity: .8; } 100% { transform: scale(.6); opacity: 0; } }
+        /* New gig: glows for 2 s, then a normal pin. */
+        .bm-glow-new { animation: bm-glow-new 2s ease-out; transform-origin: bottom center; }
+        @keyframes bm-glow-new { 0%, 85% { filter: drop-shadow(0 0 6px #22c55e) drop-shadow(0 0 14px #22c55e); } 100% { filter: none; } }
+        /* Gone gig: red, flies up and disappears. */
+        .bm-glow-gone { animation: bm-fly 1.2s ease-in forwards; }
+        @keyframes bm-fly { 0% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(-70px); opacity: 0; } }
         .bm-focus { animation: bm-bounce .6s ease 2; transform-origin: bottom center; }
         @keyframes bm-bounce { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-10px); } }
         .bm-nokey { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--text-secondary); font-size: 13px; background: var(--bg-elevated); }
@@ -351,7 +353,7 @@ export default function BulkMap() {
             {pins.map((g) => (
               <AdvancedMarker key={g.id} position={{ lat: g.lat, lng: g.lng }} title={pinText(g)}
                 zIndex={g.id === ctx.focus ? 10 : g.state === "posted" ? 2 : 1} onClick={() => ctx.setFocus(g.id)}>
-                <div className={[g.id === ctx.focus ? "bm-focus" : "", g.flash ? `bm-glow-${g.flash}` : ""].join(" ")} dangerouslySetInnerHTML={{ __html: pinSvg(PIN_LOOK[g.state].color, g.id === ctx.focus) }} />
+                <div className={[g.id === ctx.focus ? "bm-focus" : "", g.flash ? `bm-glow-${g.flash}` : ""].join(" ")} dangerouslySetInnerHTML={{ __html: pinSvg(g.flash === "gone" ? "#dc2626" : PIN_LOOK[g.state].color, g.id === ctx.focus) }} />
               </AdvancedMarker>
             ))}
           </Map>

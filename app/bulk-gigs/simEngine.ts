@@ -115,33 +115,88 @@ async function spotsIn(sim: Simulation, n: number, avoid: LatLng[]): Promise<Gen
   return out;
 }
 
-/** Posts `n` new gigs for the simulation's hosts inside its area. Returns the new gig IDs. */
-export async function addGigs(sim: Simulation, live: SimGig[], n: number): Promise<string[]> {
-  if (!sim.hostIds.length) throw new Error("This simulation has no hosts.");
-  // The hosts as Generate gigs sees them (their currency, limits and titles taken).
+// ── Ready ahead: spots and hosts, so a change only has to post ───────────────
+
+/** Street spots found ahead per simulation (and the area they were found for). */
+const reserve = new Map<string, { areaKey: string; spots: GenPlace[] }>();
+/** The simulation's hosts as the generator takes them, kept a few minutes. */
+const hostCache = new Map<string, { at: number; found: HostGigsResult }>();
+const HOSTS_FOR_MS = 5 * 60_000;
+const areaKeyOf = (s: Simulation) => JSON.stringify(s.area);
+
+async function hostsOf(sim: Simulation, fresh = false): Promise<HostGigsResult> {
+  const c = hostCache.get(sim.id);
+  if (!fresh && c && Date.now() - c.at < HOSTS_FOR_MS) return c.found;
   const found: HostGigsResult = { hosts: [], gigs: [] };
   for (let i = 0; i < sim.hostIds.length; i += HOST_BATCH) {
     const part = await post<HostGigsResult>("/api/admin/bulk-gigs/host-gigs", { action: "search", hosts: sim.hostIds.slice(i, i + HOST_BATCH) });
     found.hosts.push(...part.hosts);
     found.gigs.push(...part.gigs);
   }
-  const hosts = hostsFromFound(found).filter((h) => h.countryCode === sim.country);
+  hostCache.set(sim.id, { at: Date.now(), found });
+  return found;
+}
+
+/** How many spots are ready for the simulation. */
+export const readyCount = (sim: Simulation) => {
+  const r = reserve.get(sim.id);
+  return r && r.areaKey === areaKeyOf(sim) ? r.spots.length : 0;
+};
+
+/**
+ * Gets the next change ready in the background: street spots for up to two
+ * changes' worth of new gigs (apart from the gigs there now), and the hosts.
+ */
+export async function prepare(sim: Simulation, live: SimGig[]): Promise<number> {
+  const want = sim.settings.changeMax * 2;
+  const r = reserve.get(sim.id);
+  const have = r && r.areaKey === areaKeyOf(sim) ? r.spots : [];
+  if (have.length >= want) return have.length;
+  const avoid = [...live.filter(isLive).flatMap((g) => (g.lat != null && g.lng != null ? [{ lat: g.lat, lng: g.lng }] : [])), ...have];
+  const more = await spotsIn(sim, want - have.length, avoid);
+  reserve.set(sim.id, { areaKey: areaKeyOf(sim), spots: [...have, ...more] });
+  await hostsOf(sim).catch(() => {});
+  return have.length + more.length;
+}
+
+/** Posts `n` new gigs for the simulation's hosts inside its area. Returns the new gig IDs. */
+export async function addGigs(sim: Simulation, live: SimGig[], n: number): Promise<string[]> {
+  if (!sim.hostIds.length) throw new Error("This simulation has no hosts.");
+  // The hosts as Generate gigs sees them (their currency, limits and titles taken).
+  const hosts = hostsFromFound(await hostsOf(sim)).filter((h) => h.countryCode === sim.country);
   if (!hosts.length) throw new Error(`None of this simulation's hosts is in ${sim.country}.`);
   const skills = await loadSkillNames();
   let list: GenGig[] = generateGigs(n, hosts, skills, { flexiblePct: 30, daysAhead: 30, tagalogPct: sim.country === "PH" ? 80 : 0 });
-  const avoid = live.filter(isLive).flatMap((g) => (g.lat != null && g.lng != null ? [{ lat: g.lat, lng: g.lng }] : []));
-  const spots = await spotsIn(sim, list.length, avoid);
+  // Spots: the ones got ready ahead first (still free of the gigs there now), then a fresh lookup.
+  const liveSpots = live.filter(isLive).flatMap((g) => (g.lat != null && g.lng != null ? [{ lat: g.lat, lng: g.lng }] : []));
+  const r = reserve.get(sim.id);
+  const ready = r && r.areaKey === areaKeyOf(sim) ? r.spots.filter((p) => inPolygon(p, sim.area) && liveSpots.every((q) => distanceM(p, q) >= 30)) : [];
+  const spots = ready.splice(0, list.length);
+  reserve.set(sim.id, { areaKey: areaKeyOf(sim), spots: ready });
+  if (spots.length < list.length) spots.push(...await spotsIn(sim, list.length - spots.length, [...liveSpots, ...spots]));
   list = list.slice(0, spots.length);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const batchId = `sim_${sim.id}`;
   const made: string[] = [];
-  for (const [i, g] of list.entries()) {
-    const p = spots[i];
-    Object.assign(g, { address: p.address, lat: p.lat, lng: p.lng, place: p.place });
-    const r = await callRow({ row: toRow(g), create: true, resolved: { lat: p.lat, lng: p.lng, address: p.address, place: p.place }, generated: true, lockTitle: g.lockTitle, timeZone, batchId });
-    if (r.ok && r.gigId) made.push(r.gigId);
-  }
+  // Several at once, but never two for the same host at the same time (like Generate gigs).
+  const queue = list.map((g, i) => ({ g, p: spots[i] }));
+  const hostBusy = new Set<string>();
+  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+    while (queue.length) {
+      const i = queue.findIndex((x) => !hostBusy.has(x.g.hostId));
+      if (i < 0) { await new Promise((res) => setTimeout(res, 80)); continue; }
+      const [{ g, p }] = queue.splice(i, 1);
+      hostBusy.add(g.hostId);
+      try {
+        Object.assign(g, { address: p.address, lat: p.lat, lng: p.lng, place: p.place });
+        const res = await callRow({ row: toRow(g), create: true, resolved: { lat: p.lat, lng: p.lng, address: p.address, place: p.place }, generated: true, lockTitle: g.lockTitle, timeZone, batchId });
+        if (res.ok && res.gigId) made.push(res.gigId);
+      } finally { hostBusy.delete(g.hostId); }
+    }
+  }));
   if (made.length) await simApi.addGigs(sim.id, made);
+  // Titles just used: the hosts are looked up again next time.
+  if (made.length) hostCache.delete(sim.id);
   return made;
 }
 
