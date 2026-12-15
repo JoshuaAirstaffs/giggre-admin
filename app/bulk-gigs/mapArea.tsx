@@ -4,10 +4,17 @@
 // the country (PH / US), the area drawn on the map (generated gigs go only
 // inside it), and the generated gigs (shown as pins on the map).
 
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import type { GenCountry } from "@/lib/genAreas";
 
 export interface LatLng { lat: number; lng: number }
+
+/** A host from step 1's list; country = where most of their open gigs are. */
+export interface PoolHost { id: string; name: string; email: string; country: string; gigs: number }
+
+/** Recommended hosts for a number of gigs: about this many gigs each. */
+export const GIGS_PER_HOST = 6;
+export const recommendedHosts = (gigs: number, available: number) => Math.max(1, Math.min(available, 300, Math.ceil(gigs / GIGS_PER_HOST)));
 
 /** A gig on the map: the generated batch, plus every gig posted from this page. */
 export type PinState = "ready" | "posting" | "posted" | "duplicate" | "failed";
@@ -46,6 +53,16 @@ interface MapAreaValue {
   posted: Map<string, MapPin>;
   addPosted: (p: MapPin) => void;
   clearPosted: () => void;
+  /** Hosts that can be used (step 1's list, with each host's country), or null while loading. */
+  hostPool: PoolHost[] | null;
+  setHostPool: (h: PoolHost[] | null) => void;
+  /** Hosts in use for generating (step 1's "Use hosts"). */
+  chosenHosts: string[];
+  setChosenHosts: (ids: string[]) => void;
+  hostsBusy: boolean;
+  setHostsBusy: (b: boolean) => void;
+  /** Uses these hosts (same as ticking them in step 1 and clicking Use hosts). */
+  hostApi: { use: (ids: string[]) => void; set: (fn: (ids: string[]) => void) => void };
   /** The gig picked in the table or on the map (highlighted on both). */
   focus: string | null;
   setFocus: (id: string | null) => void;
@@ -61,7 +78,14 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const addPosted = (p: MapPin) => setPosted((m) => new Map(m).set(p.id, p));
   const clearPosted = () => setPosted(new Map());
   const [focus, setFocus] = useState<string | null>(null);
-  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus }}>{children}</Ctx.Provider>;
+  const [hostPool, setHostPool] = useState<PoolHost[] | null>(null);
+  const [chosenHosts, setChosenHosts] = useState<string[]>([]);
+  const [hostsBusy, setHostsBusy] = useState(false);
+  // The workbook sets useRef's .current to its own "use these hosts".
+  const useHostsRef = useRef<(ids: string[]) => void>(() => {});
+  const hostApi = useRef({ use: (ids: string[]) => useHostsRef.current(ids), set: (fn: (ids: string[]) => void) => { useHostsRef.current = fn; } }).current;
+  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus,
+    hostPool, setHostPool, chosenHosts, setChosenHosts, hostsBusy, setHostsBusy, hostApi }}>{children}</Ctx.Provider>;
 }
 
 /** Null outside the map page, so the panels still work on their own. */

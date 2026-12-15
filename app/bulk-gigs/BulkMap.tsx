@@ -9,7 +9,7 @@ import { APIProvider, AdvancedMarker, ColorScheme, Map, useMap } from "@vis.gl/r
 import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
-import { MAX_HANDLES, PIN_LOOK, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, pinText, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState } from "./mapArea";
+import { MAX_HANDLES, PIN_LOOK, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, pinText, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState } from "./mapArea";
 import { distanceM } from "@/lib/genGigs";
 import OsmMap from "./OsmMap";
 import { useOnlineUsers } from "./onlineWorkers";
@@ -140,6 +140,26 @@ export default function BulkMap() {
   const [showUsers, setShowUsers] = useState(false);
   const online = useOnlineUsers(showUsers);
   const areaNow = ctx?.area ?? null;
+
+  // ── Hosts: the area picks hosts from its own country ──────────────────────
+  const pool = ctx?.hostPool ?? null;
+  const countryNow = ctx?.country ?? "PH";
+  const inCountry = useMemo(() => (pool ?? []).filter((h) => h.country === countryNow), [pool, countryNow]);
+  const recHosts = areaNow && inCountry.length ? recommendedHosts(recommendedGigs(polygonKm2(areaNow)), inCountry.length) : 0;
+  const chosen = ctx?.chosenHosts ?? [];
+  const chosenSet = useMemo(() => new Set(chosen), [chosen]);
+  const chosenHere = inCountry.filter((h) => chosenSet.has(h.id));
+  /** A random pick of `n` hosts of this country. */
+  const pickHosts = (n: number) => {
+    const list = [...inCountry];
+    for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+    ctx?.hostApi.use(list.slice(0, n).map((h) => h.id));
+  };
+  // A new area with no hosts of its country in use yet: pick the recommended ones.
+  useEffect(() => {
+    if (!areaNow || !recHosts || ctx?.hostsBusy || chosenHere.length) return;
+    pickHosts(recHosts);
+  }, [areaNow ? "on" : "off", recHosts > 0, countryNow, pool]); // eslint-disable-line react-hooks/exhaustive-deps
   const usersInArea = useMemo(() => (areaNow ? online.users.filter((u) => inPolygon(u, areaNow)).length : null), [online.users, areaNow]);
   const addPoint = useRef((p: LatLng) => setDraft((d) => [...d, p])).current;
   // The batch's pins, plus posted gigs from earlier batches (the batch's own status wins).
@@ -276,6 +296,22 @@ export default function BulkMap() {
           </>
         )}
         {!API_KEY && <p className="bm-note" style={{ color: "var(--amber, #d97706)" }}>Test map (OpenStreetMap): no Google Maps key here. With the key it's Google Maps.</p>}
+        {area && (
+          <div className="bm-legend">
+            <b style={{ color: "var(--text-primary)" }}>Hosts in {GEN_COUNTRIES[country]}</b>
+            {!pool ? <span>Loading hosts…</span>
+              : !inCountry.length ? <span>No host with open gigs in {GEN_COUNTRIES[country]}.</span>
+              : ctx.hostsBusy ? <span>Getting the hosts' gigs…</span>
+              : <>
+                  <span>{chosenHere.length ? <>Using <b>{chosenHere.length}</b> of {inCountry.length} (recommended {recHosts})</> : <>Recommended: {recHosts} of {inCountry.length}</>}</span>
+                  {chosenHere.length > 0 && <span style={{ display: "block", lineHeight: 1.4 }}>{chosenHere.slice(0, 6).map((h) => h.name || h.email).join(", ")}{chosenHere.length > 6 ? ` +${chosenHere.length - 6} more` : ""}</span>}
+                  <div className="bm-row" style={{ marginTop: 2 }}>
+                    <button type="button" className="bm-btn" onClick={() => pickHosts(recHosts)}>Use {recHosts} recommended</button>
+                    <button type="button" className="bm-btn" disabled={chosenHere.length === inCountry.length} onClick={() => ctx.hostApi.use(inCountry.map((h) => h.id))}>Use all {inCountry.length}</button>
+                  </div>
+                </>}
+          </div>
+        )}
         <div className="bm-legend">
           <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
             <input type="checkbox" checked={showUsers} onChange={(e) => setShowUsers(e.target.checked)} />
