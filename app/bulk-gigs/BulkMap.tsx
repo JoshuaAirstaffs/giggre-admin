@@ -207,9 +207,9 @@ export default function BulkMap() {
   const placeArea = (a: LatLng[]) => {
     const c = countryAt(areaCenter(a));
     if (!c) { setOutside(true); return; }
-    // An open simulation keeps its country.
-    const sim = ctx?.activeSimId;
-    if (sim && c !== ctx?.country) { setOutside(true); return; }
+    // An area in another country than the selected simulation is for a new
+    // simulation there: let go of the selected one (it keeps its own country).
+    if (ctx?.activeSimId && c !== ctx?.country) ctx.setActiveSimId(null);
     setOutside(false);
     if (c !== ctx?.country) ctx?.setCountry(c);
     setArea(a);
@@ -239,7 +239,7 @@ export default function BulkMap() {
             <button key={c} type="button" className="bm-link" style={{ marginTop: 0 }} onClick={() => setJump((j) => ({ country: c, n: j.n + 1 }))}>{GEN_COUNTRIES[c]}</button>
           ))}
         </div>
-        {outside && <p className="bm-note" style={{ color: "var(--red)" }}>{ctx.activeSimId ? `This simulation stays in ${GEN_COUNTRIES[country]}: draw the area there.` : "Gigs can only be made in the Philippines or the United States. Draw the area there."}</p>}
+        {outside && <p className="bm-note" style={{ color: "var(--red)" }}>Gigs can only be made in the Philippines or the United States. Draw the area there.</p>}
 
         {drawing && mode === "circle" ? (
           <>
