@@ -20,7 +20,7 @@ import type { SimGig, SimSettings, Simulation } from "@/app/api/admin/bulk-gigs/
 import { HOST_BATCH, callRow } from "./bulkUi";
 import { hostsFromFound, toRow } from "./genHosts";
 import { inPolygon, polygonBounds, polygonKm2, type LatLng } from "./mapArea";
-import { HAS_GOOGLE_KEY, osmStreetPlaces } from "./osmFallback";
+import { HAS_GOOGLE_KEY, osmAddressesAt, osmStreetPlaces } from "./osmFallback";
 
 export type { SimGig, SimSettings, Simulation };
 
@@ -81,12 +81,25 @@ async function googleSpots(area: LatLng[], want: number): Promise<GenPlace[]> {
 
 /** `n` real street spots in the area, apart from each other and from `avoid`. */
 async function spotsIn(sim: Simulation, n: number, avoid: LatLng[]): Promise<GenPlace[]> {
-  let pool: GenPlace[];
+  let pool: GenPlace[] | undefined;
   if (HAS_GOOGLE_KEY) pool = await googleSpots(sim.area, n);
   else {
     const key = `${sim.id}:${JSON.stringify(sim.area)}`;
-    if (!streetCache.has(key)) streetCache.set(key, await osmStreetPlaces(sim.area));
-    pool = shuffle([...streetCache.get(key)!]).filter((p) => inPolygon(p, sim.area));
+    if (!streetCache.has(key)) {
+      try { streetCache.set(key, await osmStreetPlaces(sim.area)); }
+      catch {
+        // Street servers busy: look up random spots one by one instead (slower, ~1 per second; not cached).
+        const b = polygonBounds(sim.area);
+        const points: LatLng[] = [];
+        for (let t = 0; points.length < Math.min(30, n * 3) && t < 5000; t++) {
+          const p = { lat: b.south + Math.random() * (b.north - b.south), lng: b.west + Math.random() * (b.east - b.west) };
+          if (inPolygon(p, sim.area)) points.push(p);
+        }
+        pool = (await osmAddressesAt(points)).filter((p): p is GenPlace => !!p && inPolygon(p, sim.area));
+      }
+    }
+    pool ??= [];
+    if (streetCache.has(key)) pool = shuffle([...streetCache.get(key)!]).filter((p) => inPolygon(p, sim.area));
   }
   pool = pool.filter((p) => !p.place.countryCode || p.place.countryCode === sim.country);
   // Spaced like Generate gigs does for a drawn area: the gap fits the target.

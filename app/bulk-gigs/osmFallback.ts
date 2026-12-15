@@ -102,7 +102,12 @@ export async function osmAddressesAt(
 // with a spot every few metres along each. Their town / province come from
 // one lookup at the area's middle.
 
-const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+const OVERPASS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+];
 const ROADS = "^(residential|living_street|unclassified|tertiary|secondary|primary|service|pedestrian)$";
 
 /** Street spots inside the polygon, as places (address + area names), in random order. */
@@ -113,7 +118,12 @@ export async function osmStreetPlaces(poly: { lat: number; lng: number }[]): Pro
   for (const url of OVERPASS) {
     try {
       const res = await fetch(url, { method: "POST", body: new URLSearchParams({ data: q }), signal: AbortSignal.timeout(50_000) });
-      if (res.ok) { data = await res.json(); break; }
+      // A busy server can answer with an error page (XML / HTML) instead of
+      // JSON, even with HTTP 200: then the next server is tried.
+      const text = await res.text();
+      if (res.ok) {
+        try { data = JSON.parse(text); break; } catch { lastErr = "server busy"; continue; }
+      }
       lastErr = `HTTP ${res.status}`;
     } catch (e: any) { lastErr = e?.message ?? "failed"; }
   }
