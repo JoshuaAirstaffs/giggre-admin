@@ -57,7 +57,9 @@ function zoneOffsetMin(zone: string, ms: number): number {
     .formatToParts(new Date(ms)).map((p) => [p.type, Number(p.value)]));
   return Math.round((Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - ms) / 60_000);
 }
-/** The generator picks times (7 am–6 pm) on this process's clock; on the server they're moved to the simulation's own time zone. */
+/** A simulation's time zone: Manila for PH, US Central for US. */
+export const simZone = (country: "PH" | "US") => (country === "PH" ? "Asia/Manila" : "America/Chicago");
+/** The generator picks times (7 am–6 pm) on this computer's clock; they're moved to the simulation's own time zone. */
 function toZone(ms: number, zone: string): number {
   const here = -new Date(ms).getTimezoneOffset();
   return ms + (here - zoneOffsetMin(zone, ms)) * 60_000;
@@ -211,10 +213,9 @@ export async function addGigs(sim: Simulation, live: SimGig[], n: number): Promi
   if (!hosts.length) throw new Error(`None of this simulation's hosts is in ${sim.country}.`);
   const skills = await skillNames();
   let list: GenGig[] = generateGigs(n, hosts, skills, { ...SIM_SCHEDULE, tagalogPct: sim.country === "PH" ? 80 : 0 });
-  if (server) {
-    const zone = server.timeZone(sim.country);
-    for (const g of list) if (g.scheduledAt != null) g.scheduledAt = toZone(g.scheduledAt, zone);
-  }
+  // Gig times (7 am–6 pm) in the simulation's own country, wherever the page or server runs.
+  const zone = server ? server.timeZone(sim.country) : simZone(sim.country);
+  for (const g of list) if (g.scheduledAt != null) g.scheduledAt = toZone(g.scheduledAt, zone);
   // Spots: the ones got ready ahead first (still free of the gigs there now), then a fresh lookup.
   const liveSpots = live.filter(isLive).flatMap((g) => (g.lat != null && g.lng != null ? [{ lat: g.lat, lng: g.lng }] : []));
   const r = reserve.get(sim.id);
@@ -223,7 +224,7 @@ export async function addGigs(sim: Simulation, live: SimGig[], n: number): Promi
   reserve.set(sim.id, { areaKey: areaKeyOf(sim), spots: ready });
   if (spots.length < list.length) spots.push(...await spotsIn(sim, list.length - spots.length, [...liveSpots, ...spots]));
   list = list.slice(0, spots.length);
-  const timeZone = server ? server.timeZone(sim.country) : Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timeZone = zone;
   const batchId = `sim_${sim.id}`;
   const made: string[] = [];
   // Several at once, but never two for the same host at the same time (like Generate gigs).

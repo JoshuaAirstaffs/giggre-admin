@@ -35,16 +35,25 @@ export function isSystemCall(req: NextRequest): boolean {
 
 const RUNNER_DOC = "gig_simulations_config/runner";
 const sha256 = (t: string) => createHash("sha256").update(t).digest();
+const same = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
+
+/**
+ * The first runner key, set up before the merge so 24/7 works as soon as this
+ * is live: only its SHA-256 hash is here (the key itself is in GitHub's
+ * SIM_TICK_SECRET; a hash of a random 256-bit key can't be turned back into it).
+ * "Make a new key" on the page turns it off for good (builtInOff).
+ */
+const BUILT_IN_HASH = Buffer.from("373cd156b6619929c9c590d49954f7de41506694c650a66fc7917ce5d799a9ad", "hex");
 
 /** Whether `token` is the current runner key (or the configured secret). */
 export async function isRunnerKey(token: string | null): Promise<boolean> {
   if (!token) return false;
   const secret = configuredSecret();
   if (secret && token === secret) return true;
-  const hash = (await adminDb.doc(RUNNER_DOC).get()).data()?.hash;
-  if (typeof hash !== "string") return false;
-  const a = sha256(token), b = Buffer.from(hash, "hex");
-  return a.length === b.length && timingSafeEqual(a, b);
+  const d = (await adminDb.doc(RUNNER_DOC).get()).data();
+  const a = sha256(token);
+  if (d?.builtInOff !== true && same(a, BUILT_IN_HASH)) return true;
+  return typeof d?.hash === "string" && same(a, Buffer.from(d.hash, "hex"));
 }
 
 /** Notes that the scheduler called (the page shows when it last ran). */
@@ -56,6 +65,7 @@ export async function newRunnerKey(by: { uid: string; name: string }): Promise<s
   const key = `gsr_${randomBytes(32).toString("base64url")}`;
   await adminDb.doc(RUNNER_DOC).set({
     hash: sha256(key).toString("hex"),
+    builtInOff: true,
     createdAt: FieldValue.serverTimestamp(), createdBy: by,
     lastUsedAt: null, lastRan: null,
   });
@@ -67,5 +77,6 @@ export interface RunnerInfo { set: boolean; createdAt: number | null; createdBy:
 export async function runnerInfo(): Promise<RunnerInfo> {
   const d = (await adminDb.doc(RUNNER_DOC).get()).data();
   const ms = (t: any) => (t && typeof t.toMillis === "function" ? t.toMillis() : null);
-  return { set: !!d?.hash, createdAt: ms(d?.createdAt), createdBy: d?.createdBy?.name ?? null, lastUsedAt: ms(d?.lastUsedAt), lastRan: typeof d?.lastRan === "number" ? d.lastRan : null };
+  // Set: a key made on the page, or the built-in first key (until a new one is made).
+  return { set: !!d?.hash || d?.builtInOff !== true, createdAt: ms(d?.createdAt), createdBy: d?.createdBy?.name ?? (d?.hash ? null : "the first setup"), lastUsedAt: ms(d?.lastUsedAt), lastRan: typeof d?.lastRan === "number" ? d.lastRan : null };
 }

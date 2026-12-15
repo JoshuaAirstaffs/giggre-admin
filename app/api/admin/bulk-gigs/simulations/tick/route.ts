@@ -13,7 +13,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { skillsByName } from "@/lib/bulkGigs.server";
-import { setSimServer, simApi, tick } from "@/app/bulk-gigs/simEngine";
+import { setSimServer, simApi, simZone, tick } from "@/app/bulk-gigs/simEngine";
 import { POST as bulkPost } from "@/app/api/admin/bulk-gigs/route";
 import { POST as hostGigsPost } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import { POST as placesPost } from "@/app/api/admin/bulk-gigs/places/route";
@@ -47,7 +47,7 @@ setSimServer({
   },
   skills: async () => [...(await skillsByName()).values()].sort((a, b) => a.localeCompare(b)),
   // Gig times (7 am–6 pm) in the simulation's own country.
-  timeZone: (country) => (country === "PH" ? "Asia/Manila" : "America/Chicago"),
+  timeZone: simZone,
 });
 
 async function run(req: NextRequest) {
