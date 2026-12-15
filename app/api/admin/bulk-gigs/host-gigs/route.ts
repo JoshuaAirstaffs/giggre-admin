@@ -16,6 +16,7 @@ import type { DocumentData, Timestamp } from "firebase-admin/firestore";
 import { findHost } from "@/lib/findHost.server";
 import { sheetGig, unverifiedRoom } from "@/lib/bulkGigs.server";
 import type { SheetGig } from "@/lib/gigSheet";
+import { SYSTEM_ACTOR, isSystemCall } from "@/app/api/admin/bulk-gigs/simulations/system";
 
 export const maxDuration = 60;
 
@@ -77,6 +78,8 @@ function blockedReason(g: DocumentData, hasWorkers: boolean): string | null {
 }
 
 async function authorize(req: NextRequest) {
+  // The gig simulation runner comes as System (simulations/system.ts).
+  if (isSystemCall(req)) return { uid: SYSTEM_ACTOR.uid };
   const authHeader = req.headers.get("Authorization");
   if (!authHeader?.startsWith("Bearer ")) return { error: NextResponse.json({ error: "Unauthenticated" }, { status: 401 }) };
   const decoded = await adminAuth.verifyIdToken(authHeader.split("Bearer ")[1]);

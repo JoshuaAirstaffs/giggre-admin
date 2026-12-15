@@ -1,0 +1,172 @@
+"use client";
+
+// Shared state between the Bulk Open Gigs map and the panels laid over it:
+// the country (PH / US), the area drawn on the map (generated gigs go only
+// inside it), and the generated gigs (shown as pins on the map).
+
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import type { GenCountry } from "@/lib/genAreas";
+import { SIM_SCHEDULE, inPolygon, polygonBounds, polygonKm2, type LatLng } from "./geo";
+
+// Pure area helpers live in geo.ts (the server uses them too); kept importable from here.
+export { SIM_SCHEDULE, inPolygon, polygonBounds, polygonKm2, type LatLng };
+
+
+/** A host from step 1's list; country = where most of their open gigs are. */
+export interface PoolHost { id: string; name: string; email: string; country: string; gigs: number }
+
+/** Recommended hosts for a number of gigs: about this many gigs each. */
+export const GIGS_PER_HOST = 6;
+export const recommendedHosts = (gigs: number, available: number) => Math.max(1, Math.min(available, 300, Math.ceil(gigs / GIGS_PER_HOST)));
+
+/** A gig on the map: the generated batch, plus every gig posted from this page. */
+export type PinState = "ready" | "posting" | "posted" | "duplicate" | "failed";
+export interface MapPin { id: string; lat: number; lng: number; title: string; host: string; address: string; state: PinState; gigId?: string; note?: string;
+  /** A simulation change just now: "new" glows, "gone" glows red and then disappears. */
+  flash?: "new" | "gone" }
+
+export const PIN_LOOK: Record<PinState, { color: string; label: string }> = {
+  ready: { color: "#f97316", label: "Generated, not posted" },
+  posting: { color: "#2563eb", label: "Posting" },
+  posted: { color: "#16a34a", label: "Posted" },
+  duplicate: { color: "#a16207", label: "Already posted" },
+  failed: { color: "#dc2626", label: "Failed" },
+};
+
+/** A location pin (round head, pointed bottom) as SVG; the tip is the bottom centre. */
+export function pinSvg(color: string, big = false): string {
+  const w = big ? 34 : 22, h = big ? 46 : 30;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 22 30" style="display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))">`
+    + `<path d="M11 1C5.5 1 1 5.4 1 10.9c0 7.4 10 18.1 10 18.1s10-10.7 10-18.1C21 5.4 16.5 1 11 1z" fill="${color}" stroke="#fff" stroke-width="1.6"/>`
+    + `<circle cx="11" cy="11" r="3.8" fill="#fff"/></svg>`;
+}
+
+/** Tooltip text for a pin. */
+export const pinText = (p: MapPin) =>
+  `${p.title}\n${p.host}\n${p.address}\n${PIN_LOOK[p.state].label}${p.gigId ? ` · Gig ID ${p.gigId}` : ""}${p.note ? ` · ${p.note}` : ""}`;
+
+interface MapAreaValue {
+  country: GenCountry;
+  setCountry: (c: GenCountry) => void;
+  /** The polygon drawn on the map, or null (then a province / state is used). */
+  area: LatLng[] | null;
+  setArea: (a: LatLng[] | null) => void;
+  /** The current generated batch, with each gig's status. */
+  pins: MapPin[];
+  setPins: (p: MapPin[]) => void;
+  /** Gigs posted from this page (kept when generating again), by pin id. */
+  posted: Map<string, MapPin>;
+  addPosted: (p: MapPin) => void;
+  clearPosted: () => void;
+  /** Hosts that can be used (step 1's list, with each host's country), or null while loading. */
+  hostPool: PoolHost[] | null;
+  setHostPool: (h: PoolHost[] | null) => void;
+  /** Hosts in use for generating (step 1's "Use hosts"). */
+  chosenHosts: string[];
+  setChosenHosts: (ids: string[]) => void;
+  hostsBusy: boolean;
+  setHostsBusy: (b: boolean) => void;
+  /** Uses these hosts (same as ticking them in step 1 and clicking Use hosts). */
+  hostApi: { use: (ids: string[]) => void; set: (fn: (ids: string[]) => void) => void };
+  /** The simulation opened from its card (its area, hosts and gigs are on the map), or null. */
+  activeSimId: string | null;
+  setActiveSimId: (id: string | null) => void;
+  /** The open simulation's gigs on the map. */
+  simPins: MapPin[];
+  setSimPins: (p: MapPin[]) => void;
+  /** Every simulation's area, outlined on the map. */
+  simAreas: SimArea[];
+  setSimAreas: (a: SimArea[]) => void;
+  /** A simulation's area clicked on the map: the sidebar opens it and highlights it. */
+  pickedSim: { id: string; n: number } | null;
+  pickSim: (id: string) => void;
+  /** Gigs just posted by Generate gigs go to the open simulation, or start a new one. */
+  posted$: { emit: (ids: string[], places: { city?: string; province?: string; region?: string }[]) => void; on: (fn: (ids: string[], places: { city?: string; province?: string; region?: string }[]) => void) => void };
+  /** The gig picked in the table or on the map (highlighted on both). */
+  focus: string | null;
+  setFocus: (id: string | null) => void;
+}
+
+
+/** A simulation's area on the map. */
+export interface SimArea { id: string; name: string; area: LatLng[] }
+
+const Ctx = createContext<MapAreaValue | null>(null);
+
+export function MapAreaProvider({ children }: { children: ReactNode }) {
+  const [country, setCountry] = useState<GenCountry>("PH");
+  const [area, setArea] = useState<LatLng[] | null>(null);
+  const [pins, setPins] = useState<MapPin[]>([]);
+  const [posted, setPosted] = useState<Map<string, MapPin>>(new Map());
+  const addPosted = (p: MapPin) => setPosted((m) => new Map(m).set(p.id, p));
+  const clearPosted = () => setPosted(new Map());
+  const [focus, setFocus] = useState<string | null>(null);
+  const [hostPool, setHostPool] = useState<PoolHost[] | null>(null);
+  const [chosenHosts, setChosenHosts] = useState<string[]>([]);
+  const [hostsBusy, setHostsBusy] = useState(false);
+  // The workbook sets useRef's .current to its own "use these hosts".
+  const useHostsRef = useRef<(ids: string[]) => void>(() => {});
+  const [activeSimId, setActiveSimId] = useState<string | null>(null);
+  const [simPins, setSimPins] = useState<MapPin[]>([]);
+  const [simAreas, setSimAreas] = useState<SimArea[]>([]);
+  const [pickedSim, setPickedSim] = useState<{ id: string; n: number } | null>(null);
+  const pickSim = (id: string) => setPickedSim((p) => ({ id, n: (p?.n ?? 0) + 1 }));
+  type PostedFn = (ids: string[], places: { city?: string; province?: string; region?: string }[]) => void;
+  const postedRef = useRef<PostedFn>(() => {});
+  const posted$ = useRef({ emit: ((ids, places) => postedRef.current(ids, places)) as PostedFn, on: (fn: PostedFn) => { postedRef.current = fn; } }).current;
+  const hostApi = useRef({ use: (ids: string[]) => useHostsRef.current(ids), set: (fn: (ids: string[]) => void) => { useHostsRef.current = fn; } }).current;
+  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus,
+    hostPool, setHostPool, chosenHosts, setChosenHosts, hostsBusy, setHostsBusy, hostApi, activeSimId, setActiveSimId, simPins, setSimPins, simAreas, setSimAreas, pickedSim, pickSim, posted$ }}>{children}</Ctx.Provider>;
+}
+
+/** Null outside the map page, so the panels still work on their own. */
+export const useMapArea = () => useContext(Ctx);
+
+/** Which country (of the ones gigs can be generated in) a point is in, roughly; null for neither. */
+export function countryAt(p: LatLng): GenCountry | null {
+  const box = (s: number, n: number, w: number, e: number) => p.lat >= s && p.lat <= n && p.lng >= w && p.lng <= e;
+  if (box(4.2, 21.6, 116.0, 127.0)) return "PH";
+  if (box(24.3, 49.5, -125.0, -66.8) || box(51.0, 71.6, -170.0, -129.9) || box(18.8, 22.4, -160.6, -154.7)) return "US"; // lower 48, Alaska, Hawaii
+  return null;
+}
+
+/** The middle of an area. */
+export const areaCenter = (a: LatLng[]): LatLng => ({ lat: a.reduce((s, p) => s + p.lat, 0) / a.length, lng: a.reduce((s, p) => s + p.lng, 0) / a.length });
+
+/** Width of the settings panel when it's open (the map centres a picked pin in the part that shows). */
+export function panelCover(): number {
+  if (typeof document === "undefined") return 0;
+  const el = document.querySelector(".bg-panel:not(.closed)");
+  return el ? el.getBoundingClientRect().width : 0;
+}
+
+
+/** Gigs spaced this far apart read as natural for a neighbourhood: the recommended count uses it. */
+export const RECOMMENDED_GAP_M = 250;
+/** Hard limit per batch (same as the Generate panel). */
+export const MAX_GIGS = 1000;
+
+/**
+ * Recommended number of gigs for an area: what fits about RECOMMENDED_GAP_M
+ * apart, counting that only part of an area is streets (parks, water, fields).
+ */
+export function recommendedGigs(km2: number): number {
+  const perKm2 = 1e6 / (0.866 * RECOMMENDED_GAP_M * RECOMMENDED_GAP_M); // hexagonal packing
+  return Math.max(1, Math.min(MAX_GIGS, Math.round(km2 * perKm2 * 0.5)));
+}
+
+/** A circle as a polygon (so everything that takes an area takes it). */
+export function circleToPolygon(c: LatLng, radiusM: number, n = 64): LatLng[] {
+  const out: LatLng[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * 2 * Math.PI;
+    out.push({ lat: c.lat + (radiusM * Math.cos(a)) / 111_320, lng: c.lng + (radiusM * Math.sin(a)) / (111_320 * Math.cos((c.lat * Math.PI) / 180)) });
+  }
+  return out;
+}
+
+/** Areas with more corners than this are circles: no corner handles, redraw to change. */
+export const MAX_HANDLES = 24;
+
+export interface CircleDraft { center: LatLng; radiusM: number }
+export type DrawMode = "corners" | "circle";

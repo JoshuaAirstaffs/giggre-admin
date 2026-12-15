@@ -13,7 +13,8 @@ import {
 import Button from "@/components/ui/Button";
 import Modal, { ConfirmDialog } from "@/components/ui/Modal";
 import { toast } from "@/components/ui/Toaster";
-import { auth } from "@/lib/firebase";
+import { auth, db } from "@/lib/firebase";
+import { collection, documentId, getDocs, query, where } from "firebase/firestore";
 import { readApiJson } from "@/lib/apiResponse";
 import { writeLog } from "@/lib/activitylog";
 import { useAuth } from "@/context/AuthContext";
@@ -29,6 +30,7 @@ import type { HostGigsResult, OpenGigHost } from "@/app/api/admin/bulk-gigs/host
 import { REGION_ORDER, regionKeyOf } from "@/lib/regions";
 import { HOST_BATCH, LatLngForm, MAX_HOSTS, callRow, hostKey, money, type Suggestion } from "./bulkUi";
 import GenerateGigs from "./GenerateGigs";
+import { useMapArea } from "./mapArea";
 
 type NewStatus =
   | { state: "checking" }
@@ -262,6 +264,38 @@ export default function GigWorkbook() {
     const today = ymd(Date.now());
     return postedTo === today && postedFrom === ymd(dayStart(today) - (days - 1) * 86_400_000);
   };
+
+  // ── The map page: share the host list, and let the map pick hosts ─────────
+  const mapCtx = useMapArea();
+  useEffect(() => {
+    if (!mapCtx) return;
+    if (!hostList) { mapCtx.setHostPool(null); return; }
+    let gone = false;
+    (async () => {
+      // Country: the host's profile (countryCode, as the server uses for the
+      // currency), else where most of their open gigs are ("PH|Cavite" → PH).
+      const profile = new Map<string, string>();
+      const ids = hostList.map((h) => h.id);
+      try {
+        for (let i = 0; i < ids.length; i += 30) {
+          const snap = await getDocs(query(collection(db, "users"), where(documentId(), "in", ids.slice(i, i + 30))));
+          for (const d of snap.docs) { const cc = d.get("countryCode"); if (typeof cc === "string" && cc) profile.set(d.id, cc.toUpperCase()); }
+        }
+      } catch { /* fall back to the gigs' country */ }
+      if (gone) return;
+      mapCtx.setHostPool(hostList.map((h) => {
+        const tally = new Map<string, number>();
+        for (const k of h.areas ?? []) { const cc = k.split("|")[0]; if (cc) tally.set(cc, (tally.get(cc) ?? 0) + 1); }
+        const country = profile.get(h.id) ?? [...tally].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+        return { id: h.id, name: h.name, email: h.email, country, gigs: h.posted.length };
+      }));
+    })();
+    return () => { gone = true; };
+  }, [hostList]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { mapCtx?.setChosenHosts((found?.hosts ?? []).flatMap((h) => (h.host ? [h.host.id] : []))); }, [found]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { mapCtx?.setHostsBusy(searching); }, [searching]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Same as ticking these hosts in step 1 and clicking Use hosts.
+  mapCtx?.hostApi.set((ids: string[]) => { setPicked(new Set(ids)); search(ids); });
 
   const search = async (list: string[]) => {
     if (searching || list.length === 0) return;

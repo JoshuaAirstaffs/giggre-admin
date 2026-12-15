@@ -23,6 +23,9 @@ import { AREA_WORD, GEN_COUNTRIES, areasOf, placeInArea, type GenCountry } from 
 import { distanceM, generateGigs, minPay, takenKey, usableSkills, type GenGig, type GenHost } from "@/lib/genGigs";
 import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import { callRow } from "./bulkUi";
+import { hostsFromFound, toRow } from "./genHosts";
+import { RECOMMENDED_GAP_M, SIM_SCHEDULE, inPolygon, polygonBounds, polygonKm2, recommendedGigs, useMapArea, type MapPin } from "./mapArea";
+import { HAS_GOOGLE_KEY, osmAddressesAt, osmAreaBounds, osmStreetPlaces } from "./osmFallback";
 
 const MAX_GEN = 1000;
 /** Gigs posted at the same time (never two for one host at once). */
@@ -31,6 +34,8 @@ const PARALLEL = 6;
 const LOOKUP_SPACING_MS = 1100;
 /** Generated gigs are at least this far apart. */
 const MIN_APART_M = 500;
+/** In a drawn area the gap shrinks to fit all the gigs, but never below this. */
+const MIN_GAP_M = 30;
 const MAX_PHOTOS_PER_SKILL = 100;
 const IS_PROD = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID === "giggre-prod";
 const COUNTRIES = GEN_COUNTRIES;
@@ -63,6 +68,7 @@ type Bounds = { south: number; west: number; north: number; east: number };
 
 /** A province's / state's bounding box, and the name Google gives it (api/admin/bulk-gigs/places). */
 async function areaBounds(country: Country, name: string): Promise<{ bounds: Bounds; name: string }> {
+  if (!HAS_GOOGLE_KEY) return osmAreaBounds(country, name); // local testing without a Google key
   const token = await auth.currentUser?.getIdToken();
   const res = await fetch("/api/admin/bulk-gigs/places", {
     method: "POST",
@@ -75,7 +81,8 @@ async function areaBounds(country: Country, name: string): Promise<{ bounds: Bou
 }
 
 /** Real street addresses at the given points, or null where there's none (api/admin/bulk-gigs/places). */
-async function addressesAt(points: { lat: number; lng: number }[]): Promise<(GenPlace | null)[]> {
+async function addressesAt(points: { lat: number; lng: number }[], stop?: () => boolean, onEach?: (n: number) => void): Promise<(GenPlace | null)[]> {
+  if (!HAS_GOOGLE_KEY) return osmAddressesAt(points, onEach, stop); // local testing without a Google key
   const token = await auth.currentUser?.getIdToken();
   const res = await fetch("/api/admin/bulk-gigs/places", {
     method: "POST",
@@ -100,28 +107,38 @@ function randomPointIn(b: Bounds) {
   const lng = b.west + Math.random() * (east - b.west);
   return { lat: b.south + Math.random() * (b.north - b.south), lng: lng > 180 ? lng - 360 : lng };
 }
-function toRow(g: GenGig): BulkGigRow {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const d = g.scheduledAt != null ? new Date(g.scheduledAt) : null;
-  return {
-    host: g.hostId, title: g.title, description: g.description, skill: g.skill, experience: g.experience,
-    payType: g.payType, amount: String(g.amount), workers: String(g.workers), hours: String(g.hours),
-    scheduledAt: d ? d.toISOString() : "",
-    scheduleText: d ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` : "Flexible",
-    address: g.address, lat: String(g.lat), lng: String(g.lng), pictures: "",
-  };
-}
 
 export default function GenerateGigs({ found, skills }: { found: HostGigsResult | null; skills: string[] | null }) {
   const { user } = useAuth();
-  const [count, setCount] = useState(100);
+  // No default: the drawn area fills in a recommended number, which the admin can change.
+  const [count, setCount] = useState<number | null>(null);
   const [flexiblePct, setFlexiblePct] = useState(30);
   /** Philippine gigs: share written in Tagalog. */
   const [tagalogPct, setTagalogPct] = useState(80);
   const [daysAhead, setDaysAhead] = useState(60);
-  const [country, setCountry] = useState<Country>("PH");
+  // On the map page the country and the drawn area come from the map (mapArea.tsx).
+  const mapCtx = useMapArea();
+  const [ownCountry, setOwnCountry] = useState<Country>("PH");
+  const country: Country = mapCtx?.country ?? ownCountry;
+  const setCountry = mapCtx?.setCountry ?? setOwnCountry;
+  const drawn = mapCtx?.area ?? null;
   const [area, setArea] = useState(areasOf("PH")[0]);
+  // Keep the province / state valid when the map switches country.
+  useEffect(() => { if (!areasOf(country).includes(area)) setArea(areasOf(country)[0]); }, [country]); // eslint-disable-line react-hooks/exhaustive-deps
   const [gigs, setGigs] = useState<GenGig[]>([]);
+  // A gig picked on the map: open its skill group, show it, and scroll to its row.
+  const focus = mapCtx?.focus ?? null;
+  useEffect(() => {
+    const g = focus ? gigs.find((x) => x.id === focus) : null;
+    if (!g) return;
+    setOpen((s) => new Set(s).add(g.skill));
+    setShowAll((s) => new Set(s).add(g.skill));
+    setTimeout(() => document.getElementById(`gg-row-${g.id}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 50);
+  }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
+  const recommended = drawn ? recommendedGigs(polygonKm2(drawn)) : null;
+  // A new or changed area puts its recommended number in the box.
+  useEffect(() => { if (recommended != null) setCount(recommended); }, [recommended]);
+
   const [status, setStatus] = useState<Map<string, St>>(new Map());
   const [photos, setPhotos] = useState<Map<string, Photo[]>>(new Map());
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -136,27 +153,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
   useEffect(() => () => { for (const list of photos.values()) for (const p of list) URL.revokeObjectURL(p.url); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The chosen hosts, with their gig locations, currency and open gigs' title + day. */
-  const hosts: GenHost[] = useMemo(() => (found?.hosts ?? []).flatMap((h) => {
-    if (!h.host) return [];
-    const own = (found?.gigs ?? []).filter((g) => g.hostId === h.host!.id);
-    const spots = new Map<string, { address: string; lat: number; lng: number }>();
-    for (const g of own) if (g.lat != null && g.lng != null && g.address) spots.set(`${g.lat},${g.lng}`, { address: g.address, lat: g.lat, lng: g.lng });
-    const php = own.filter((g) => g.currencyCode === "PHP").length;
-    // The host's country: their profile, else where most of their gigs are.
-    const tally = new Map<string, number>();
-    for (const g of own) if (g.countryCode) tally.set(g.countryCode, (tally.get(g.countryCode) ?? 0) + 1);
-    // …else by currency: PHP gigs are Philippine, USD gigs are in the US.
-    const countryCode = h.host.countryCode || [...tally].sort((a, b) => b[1] - a[1])[0]?.[0] || (!own.length || php * 2 >= own.length ? "PH" : "US");
-    return [{
-      id: h.host.id, email: h.host.email, name: h.host.name, countryCode,
-      // Same rule as the server: Philippine gigs pay in PHP, others in USD.
-      currencyCode: countryCode === "PH" ? "PHP" : "USD",
-      spots: [...spots.values()],
-      taken: new Set(own.map((g) => takenKey(g.title))),
-      // Unverified: what one gig may still pay (no exchange rate → can't post at all).
-      ...(h.unverified ? { maxPay: h.unverified.left[countryCode === "PH" ? "PHP" : "USD"] ?? 0 } : {}),
-    }];
-  }), [found]);
+  const hosts: GenHost[] = useMemo(() => hostsFromFound(found), [found]);
   const inCountry = (c: Country) => hosts.filter((h) => h.countryCode === c).length;
   // Hosts post only in their own country, so the country picks the hosts; the area picks where.
   const located = hosts.filter((h) => h.countryCode === country);
@@ -205,40 +202,95 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
   // ── Generate ─────────────────────────────────────────────────────────────
   const generate = async () => {
     if (busy) return;
+    stopRef.current = false;
     try {
-      let list = generateGigs(Math.min(MAX_GEN, Math.max(1, count)), located, skills ?? [], { flexiblePct, daysAhead, tagalogPct: country === "PH" ? tagalogPct : 0 });
+      if (!count) throw new Error("Enter how many gigs to make.");
+      let list = generateGigs(Math.min(MAX_GEN, Math.max(1, count)), located, skills ?? [], { ...(mapCtx ? SIM_SCHEDULE : { flexiblePct, daysAhead }), tagalogPct: country === "PH" ? tagalogPct : 0 });
 
       // Real places: each gig gets a random real street address in the
       // chosen province / state, at least 500 m from every other gig.
-      setBusy(`Looking up ${area}…`);
-      const { bounds, name: learned } = await areaBounds(country, area);
+      // Live preview on the map: each gig shows up (grey, not posted) as soon as
+      // it has a place, while the rest are still being looked up.
+      const placedIds = new Set<string>();
+      const showPlaced = () => mapCtx?.setPins(list.filter((g) => placedIds.has(g.id)).map((g) => pinOf(g)));
+      mapCtx?.setPins([]);
+
+      // A drawn area on the map wins over the province / state.
+      const where = drawn ? "the drawn area" : area;
+      setBusy(`Looking up ${where}…`);
+      const { bounds, name: learned } = drawn ? { bounds: polygonBounds(drawn), name: undefined } : await areaBounds(country, area);
+      const inside = (pt: { lat: number; lng: number }) => !drawn || inPolygon(pt, drawn);
       const used: { lat: number; lng: number }[] = [];
+      // Gap between gigs: 500 m for a province / state. In a drawn area it fits
+      // the area to the number of gigs (all of them should fit), and shrinks
+      // further if the streets there run out.
+      let gap = drawn
+        ? Math.round(Math.min(MIN_APART_M, Math.max(MIN_GAP_M, 0.6 * Math.sqrt((polygonKm2(drawn) * 1e6) / list.length))))
+        : MIN_APART_M;
       const apart = (pt: { lat: number; lng: number }, more: { lat: number; lng: number }[] = []) =>
-        used.every((u) => distanceM(u, pt) >= MIN_APART_M) && more.every((u) => distanceM(u, pt) >= MIN_APART_M);
+        used.every((u) => distanceM(u, pt) >= gap) && more.every((u) => distanceM(u, pt) >= gap);
       const pending = [...list];
       const budget = list.length * POINTS_PER_GIG + 200;
       let sent = 0, lookupFailed = false;
-      while (pending.length && sent < budget) {
-        const want = Math.min(60, Math.max(20, pending.length * 2));
+
+      // Test map (no Google key) + drawn area: take every street in the area
+      // in one request and place the gigs along them, instead of one slow
+      // lookup per spot. If that fails, the spot-by-spot lookup below runs.
+      if (!HAS_GOOGLE_KEY && drawn) {
+        setBusy("Getting the streets in the drawn area (one request, up to a minute)…");
+        const pool = await osmStreetPlaces(drawn).catch(() => null);
+        if (pool?.length) {
+          const spots = pool.filter((p) => inside(p));
+          while (pending.length && !stopRef.current) {
+            for (const p of spots) {
+              if (!pending.length) break;
+              if (!apart(p)) continue;
+              const g = pending.shift()!;
+              used.push(p);
+              Object.assign(g, { address: p.address, lat: p.lat, lng: p.lng, place: p.place });
+              placedIds.add(g.id);
+            }
+            showPlaced();
+            if (!pending.length || gap <= MIN_GAP_M) break;
+            gap = Math.max(MIN_GAP_M, Math.round(gap * 0.7));
+          }
+          sent = budget; // done: skip the spot-by-spot lookup
+        }
+      }
+
+      while (pending.length && sent < budget && !stopRef.current) {
+        const want = HAS_GOOGLE_KEY ? Math.min(60, Math.max(20, pending.length * 2)) : Math.min(3, pending.length * 2);
         const points: { lat: number; lng: number }[] = [];
         for (let tries = 0; points.length < want && tries < want * 50; tries++) {
           // Most points near addresses already found (people live in towns, not
           // deserts or the sea), the rest anywhere in the area.
-          const pt = used.length && Math.random() < NEAR_FOUND_SHARE ? randomPointNear(used[Math.floor(Math.random() * used.length)], NEAR_FOUND_M) : randomPointIn(bounds);
-          if (apart(pt, points)) points.push(pt);
+          const pt = used.length && Math.random() < NEAR_FOUND_SHARE ? randomPointNear(used[Math.floor(Math.random() * used.length)], drawn ? Math.max(gap * 4, 300) : NEAR_FOUND_M) : randomPointIn(bounds);
+          if (inside(pt) && apart(pt, points)) points.push(pt);
         }
-        if (!points.length) break;
+        if (!points.length) {
+          // No room left at this gap: a drawn area tightens it and tries again.
+          if (drawn && gap > MIN_GAP_M) { gap = Math.max(MIN_GAP_M, Math.round(gap * 0.7)); continue; }
+          break;
+        }
         sent += points.length;
-        setBusy(`Finding street addresses in ${area}: ${list.length - pending.length}/${list.length}…`);
+        setBusy(`Finding street addresses in ${where}: ${list.length - pending.length}/${list.length}…`);
         let found: (GenPlace | null)[] = [];
-        try { found = await addressesAt(points); } catch { lookupFailed = true; break; }
+        const doneNow = list.length - pending.length;
+        try { found = await addressesAt(points, () => stopRef.current, (n) => setBusy(`Finding street addresses in ${where}: ${doneNow}/${list.length} found · checking spot ${n}/${points.length}…`)); } catch { lookupFailed = true; break; }
+        const before = pending.length;
         for (const p of found) {
           if (!pending.length) break;
-          if (!p || !placeInArea(p.place, country, area, learned) || !apart(p)) continue;
+          if (!p) continue;
+          const ok = drawn ? inside(p) && (!p.place.countryCode || p.place.countryCode === country) : placeInArea(p.place, country, area, learned);
+          if (!ok || !apart(p)) continue;
           const g = pending.shift()!;
           used.push(p);
           Object.assign(g, { address: p.address, lat: p.lat, lng: p.lng, place: p.place });
+          placedIds.add(g.id);
         }
+        showPlaced();
+        // A whole round with nothing new: the streets there are taken at this gap.
+        if (drawn && pending.length === before && gap > MIN_GAP_M) gap = Math.max(MIN_GAP_M, Math.round(gap * 0.7));
       }
       // A gig without its own spaced-out place is left out.
       const made = list.length;
@@ -247,15 +299,18 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
       if (left.size) {
         toast.warning(`${plural(left.size, "gig")} left out`, lookupFailed
           ? "An address lookup failed. Generate again to retry."
-          : `Not enough street addresses at least ${MIN_APART_M} m apart were found in ${area}. Try fewer gigs or a bigger ${AREA_WORD[country].toLowerCase()}.`);
+          : `Not enough street addresses at least ${gap} m apart were found in ${where}. Try fewer gigs or a bigger ${drawn ? "area" : AREA_WORD[country].toLowerCase()}.`);
       }
 
+      if (drawn && list.length && gap < MIN_APART_M) toast.info("Gigs fitted to the area", `Placed at least ${gap} m apart so they fit in the drawn area.`);
       setGigs(list);
       setStatus(new Map(list.map((g) => [g.id, { state: "ready" }])));
       setOpen(new Set());
       setShowAll(new Set());
-      if (made < count) toast.warning(`Only ${plural(made, "gig")} made`, `Each host gets a title only once (no duplicates), and the chosen hosts ran out of titles. Choose more hosts in ${COUNTRIES[country]} for more gigs.`);
+      if (made < (count ?? 0)) toast.warning(`Only ${plural(made, "gig")} made`, `Each host gets a title only once (no duplicates), and the chosen hosts ran out of titles. Choose more hosts in ${COUNTRIES[country]} for more gigs.`);
     } catch (e: any) {
+      // Put the previous batch's pins back.
+      mapCtx?.setPins(gigs.filter((g) => g.lat || g.lng).map((g) => pinOf(g, status.get(g.id))));
       toast.error("Couldn't generate gigs", e.message);
     } finally {
       setBusy("");
@@ -267,6 +322,19 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
 
   // ── Post ─────────────────────────────────────────────────────────────────
   const setSt = (id: string, st: St) => setStatus((m) => new Map(m).set(id, st));
+
+  // ── Map pins: the batch with each gig's status; posted ones stay on the map ──
+  const pinOf = (g: GenGig, st?: St): MapPin => ({
+    id: g.id, lat: g.lat, lng: g.lng, title: g.title, host: g.hostName || g.hostEmail, address: g.address,
+    state: st?.state ?? "ready",
+    gigId: st?.state === "posted" ? st.gigId : undefined,
+    note: st?.state === "failed" ? st.errors[0] : st?.state === "duplicate" ? st.message : undefined,
+  });
+  useEffect(() => {
+    if (!mapCtx) return;
+    mapCtx.setPins(gigs.filter((g) => g.lat || g.lng).map((g) => pinOf(g, status.get(g.id))));
+    for (const g of gigs) { const st = status.get(g.id); if (st?.state === "posted" && !mapCtx.posted.has(g.id)) mapCtx.addPosted(pinOf(g, st)); }
+  }, [gigs, status]); // eslint-disable-line react-hooks/exhaustive-deps
   const toPost = gigs.filter((g) => status.get(g.id)?.state === "ready" || status.get(g.id)?.state === "failed");
 
   const post = async () => {
@@ -277,6 +345,8 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const list = [...toPost];
     let posted = 0, failed = 0, dups = 0;
+    const postedIds: string[] = [];
+    const postedPlaces: { city?: string; province?: string; region?: string }[] = [];
     try {
       // 1. Look up each place once (with the first gig there, which also checks it).
       const places = new Map<string, ResolvedLocation | string[]>();
@@ -313,7 +383,12 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
             if (r.url && r.path) { urls.push(r.url); uploaded.push(r.path); }
           }
           const r = await callRow({ row: toRow(g), create: true, resolved: place, generated: true, lockTitle: g.lockTitle, timeZone, batchId, images: urls });
-          if (r.ok && r.gigId) { posted++; setSt(g.id, { state: "posted", gigId: r.gigId }); return; }
+          if (r.ok && r.gigId) {
+            posted++; postedIds.push(r.gigId);
+            postedPlaces.push({ city: g.place?.city, province: g.place?.province, region: g.place?.region });
+            setSt(g.id, { state: "posted", gigId: r.gigId });
+            return;
+          }
           await Promise.all(uploaded.map((path) => photoApi("DELETE", `path=${encodeURIComponent(path)}`).catch(() => {})));
           if (r.duplicate) { dups++; setSt(g.id, { state: "duplicate", message: r.errors?.[0] ?? "Already posted." }); }
           else { failed++; setSt(g.id, { state: "failed", errors: r.errors?.length ? r.errors : ["Posting failed."] }); }
@@ -337,6 +412,8 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
       setBusy("");
     }
 
+    // The map page keeps posted gigs in a gig simulation (a new one, or the one open).
+    if (postedIds.length) mapCtx?.posted$.emit(postedIds, postedPlaces);
     if (user && posted) {
       await writeLog({
         actorId: user.uid, actorName: user.displayName ?? user.email ?? "Admin", actorEmail: user.email ?? undefined, module: "gig_management",
@@ -380,6 +457,9 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
         .gg-x { display: inline-flex; padding: 3px; border-radius: 6px; color: var(--text-muted); background: none; border: 0; cursor: pointer; }
         .gg-x:hover { color: var(--red); }
         .gg-group .wb-table td { font-size: 12px; }
+        .gg-tr { cursor: pointer; }
+        .gg-tr:hover td { background: var(--bg-elevated); }
+        .gg-tr.on td { background: color-mix(in srgb, var(--blue) 12%, transparent); }
         .gg-more { display: block; width: 100%; padding: 7px; font-size: 12px; color: var(--blue); background: none; border: 0; border-top: 1px solid var(--border); cursor: pointer; }
       `}</style>
       <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden
@@ -405,29 +485,42 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
               This is the live app: real workers will see these gigs and can apply to them.</div>
           )}
           <div className="gg-row">
-            <label>Country
+            {!mapCtx && <label>Country
               <select className="wb-sort" style={{ marginLeft: 6 }} value={country} disabled={!!busy} onChange={(e) => { const c = e.target.value as Country; setCountry(c); setArea(areasOf(c)[0]); }}>
                 {(Object.keys(COUNTRIES) as Country[]).map((c) => <option key={c} value={c}>{COUNTRIES[c]} ({plural(inCountry(c), "host")})</option>)}
               </select>
-            </label>
-            <label>{AREA_WORD[country]}
+            </label>}
+            {mapCtx && <span>{COUNTRIES[country]} ({plural(inCountry(country), "host")})</span>}
+            {drawn ? <span className="wb-chip new">Area drawn on the map</span> : <label>{AREA_WORD[country]}
               <select className="wb-sort" style={{ marginLeft: 6 }} value={area} disabled={!!busy} onChange={(e) => setArea(e.target.value)}>
                 {areasOf(country).map((a) => <option key={a} value={a}>{a}</option>)}
               </select>
-            </label>
+            </label>}
             {country === "PH" && (
               <label>Tagalog <input type="range" min={0} max={100} step={10} value={tagalogPct} disabled={!!busy}
                 onChange={(e) => setTagalogPct(Number(e.target.value))} style={{ width: 110, verticalAlign: "middle" }} /> {tagalogPct}% of gigs</label>
             )}
           </div>
           <div className="gg-row">
-            <label>Gigs <input type="number" min={1} max={MAX_GEN} value={count} disabled={!!busy}
-              onChange={(e) => setCount(Math.min(MAX_GEN, Math.max(1, Math.round(Number(e.target.value) || 1))))} /></label>
+            <label>Gigs <input type="number" min={1} max={MAX_GEN} value={count ?? ""} placeholder={drawn ? "" : "How many?"} disabled={!!busy}
+              onChange={(e) => setCount(e.target.value === "" ? null : Math.min(MAX_GEN, Math.max(1, Math.round(Number(e.target.value) || 1))))} /></label>
             <span>for {plural(located.length, "host")} · {plural(usable.length, "skill")}</span>
-            <Button variant={gigs.length ? "secondary" : "primary"} size="sm" icon={gigs.length ? Shuffle : Sparkles} disabled={!ready || !!busy} onClick={generate}>
+            {recommended != null && (
+              <span className="wb-note" style={{ flexBasis: "100%" }}>
+                Recommended for the drawn area: <b>{plural(recommended, "gig")}</b> (about {RECOMMENDED_GAP_M} m apart).
+                {count != null && count !== recommended && <> <button type="button" className="dh-link" onClick={() => setCount(recommended)}>Use {recommended}</button></>}
+                {count != null && count > recommended && <> More than that is fine: they're placed closer together.</>}
+              </span>
+            )}
+            {recommended == null && !count && <span className="wb-note" style={{ flexBasis: "100%" }}>Draw a circle or an area on the map for a recommended number, or type one.</span>}
+            <Button variant={gigs.length ? "secondary" : "primary"} size="sm" icon={gigs.length ? Shuffle : Sparkles} disabled={!ready || !!busy || !count} onClick={generate}>
               {gigs.length ? "Generate again" : "Generate"}
             </Button>
+            {busy && !gigs.length && <><Button variant="ghost" size="sm" onClick={() => { stopRef.current = true; }}>Stop</Button><span className="wb-note">{busy}</span></>}
+            {!HAS_GOOGLE_KEY && !busy && <span className="wb-note">Test mode (OpenStreetMap): about 1 address per second, so try 5–20 gigs.</span>}
           </div>
+          {/* On the map page the simulation sets the schedules (SIM_SCHEDULE). */}
+          {!mapCtx && (
           <div className="gg-row">
             <label>Flexible <input type="range" min={0} max={100} step={5} value={flexiblePct} disabled={!!busy}
               onChange={(e) => setFlexiblePct(Number(e.target.value))} style={{ width: 110, verticalAlign: "middle" }} /> {flexiblePct}% of gigs</label>
@@ -440,8 +533,9 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
               </select>
             </label>
           </div>
+          )}
           <div className="gg-row" style={{ marginTop: 4 }}>
-            <span className="wb-note">Gigs go to the chosen hosts in {COUNTRIES[country]} (hosts can only post in their own country), each at a random real street address in {area}, at least {MIN_APART_M} m apart.</span>
+            <span className="wb-note">Gigs go to the chosen hosts in {COUNTRIES[country]} (hosts can only post in their own country), each at a random real street address in {drawn ? "the area drawn on the map, spaced to fit it" : <>{area}, at least {MIN_APART_M} m apart</>}.</span>
             {unverified.length > 0 && (
               <span className="wb-note">
                 {plural(unverified.length - blocked.length, "unverified host")}: pay kept under their limit
@@ -504,7 +598,8 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
                               {shown.map((g) => {
                                 const st = status.get(g.id);
                                 return (
-                                  <tr key={g.id}>
+                                  <tr key={g.id} id={`gg-row-${g.id}`} className={`gg-tr${mapCtx?.focus === g.id ? " on" : ""}`}
+                                    onClick={() => mapCtx?.setFocus(mapCtx.focus === g.id ? null : g.id)} title={mapCtx ? "Show on the map" : undefined}>
                                     <td style={{ minWidth: 220 }}>{g.title}<div className="bg-sub">{g.description}</div></td>
                                     <td>{g.hostName || g.hostEmail}<div className="bg-sub">{g.hostEmail}</div></td>
                                     <td>{money(g)}<div className="bg-sub">{plural(g.workers, "worker")} · {g.experience}</div>
