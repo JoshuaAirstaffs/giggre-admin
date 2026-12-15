@@ -23,7 +23,7 @@ import { AREA_WORD, GEN_COUNTRIES, areasOf, placeInArea, type GenCountry } from 
 import { distanceM, generateGigs, minPay, takenKey, usableSkills, type GenGig, type GenHost } from "@/lib/genGigs";
 import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import { callRow } from "./bulkUi";
-import { inPolygon, polygonBounds, useMapArea } from "./mapArea";
+import { inPolygon, polygonBounds, polygonKm2, useMapArea } from "./mapArea";
 import { HAS_GOOGLE_KEY, osmAddressesAt, osmAreaBounds } from "./osmFallback";
 
 const MAX_GEN = 1000;
@@ -33,6 +33,8 @@ const PARALLEL = 6;
 const LOOKUP_SPACING_MS = 1100;
 /** Generated gigs are at least this far apart. */
 const MIN_APART_M = 500;
+/** In a drawn area the gap shrinks to fit all the gigs, but never below this. */
+const MIN_GAP_M = 30;
 const MAX_PHOTOS_PER_SKILL = 100;
 const IS_PROD = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID === "giggre-prod";
 const COUNTRIES = GEN_COUNTRIES;
@@ -230,8 +232,14 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
       const { bounds, name: learned } = drawn ? { bounds: polygonBounds(drawn), name: undefined } : await areaBounds(country, area);
       const inside = (pt: { lat: number; lng: number }) => !drawn || inPolygon(pt, drawn);
       const used: { lat: number; lng: number }[] = [];
+      // Gap between gigs: 500 m for a province / state. In a drawn area it fits
+      // the area to the number of gigs (all of them should fit), and shrinks
+      // further if the streets there run out.
+      let gap = drawn
+        ? Math.round(Math.min(MIN_APART_M, Math.max(MIN_GAP_M, 0.6 * Math.sqrt((polygonKm2(drawn) * 1e6) / list.length))))
+        : MIN_APART_M;
       const apart = (pt: { lat: number; lng: number }, more: { lat: number; lng: number }[] = []) =>
-        used.every((u) => distanceM(u, pt) >= MIN_APART_M) && more.every((u) => distanceM(u, pt) >= MIN_APART_M);
+        used.every((u) => distanceM(u, pt) >= gap) && more.every((u) => distanceM(u, pt) >= gap);
       const pending = [...list];
       const budget = list.length * POINTS_PER_GIG + 200;
       let sent = 0, lookupFailed = false;
@@ -241,15 +249,20 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
         for (let tries = 0; points.length < want && tries < want * 50; tries++) {
           // Most points near addresses already found (people live in towns, not
           // deserts or the sea), the rest anywhere in the area.
-          const pt = used.length && Math.random() < NEAR_FOUND_SHARE ? randomPointNear(used[Math.floor(Math.random() * used.length)], NEAR_FOUND_M) : randomPointIn(bounds);
+          const pt = used.length && Math.random() < NEAR_FOUND_SHARE ? randomPointNear(used[Math.floor(Math.random() * used.length)], drawn ? Math.max(gap * 4, 300) : NEAR_FOUND_M) : randomPointIn(bounds);
           if (inside(pt) && apart(pt, points)) points.push(pt);
         }
-        if (!points.length) break;
+        if (!points.length) {
+          // No room left at this gap: a drawn area tightens it and tries again.
+          if (drawn && gap > MIN_GAP_M) { gap = Math.max(MIN_GAP_M, Math.round(gap * 0.7)); continue; }
+          break;
+        }
         sent += points.length;
         setBusy(`Finding street addresses in ${where}: ${list.length - pending.length}/${list.length}…`);
         let found: (GenPlace | null)[] = [];
         const doneNow = list.length - pending.length;
         try { found = await addressesAt(points, () => stopRef.current, (n) => setBusy(`Finding street addresses in ${where}: ${doneNow}/${list.length} found · checking spot ${n}/${points.length}…`)); } catch { lookupFailed = true; break; }
+        const before = pending.length;
         for (const p of found) {
           if (!pending.length) break;
           if (!p) continue;
@@ -259,6 +272,8 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
           used.push(p);
           Object.assign(g, { address: p.address, lat: p.lat, lng: p.lng, place: p.place });
         }
+        // A whole round with nothing new: the streets there are taken at this gap.
+        if (drawn && pending.length === before && gap > MIN_GAP_M) gap = Math.max(MIN_GAP_M, Math.round(gap * 0.7));
       }
       // A gig without its own spaced-out place is left out.
       const made = list.length;
@@ -267,9 +282,10 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
       if (left.size) {
         toast.warning(`${plural(left.size, "gig")} left out`, lookupFailed
           ? "An address lookup failed. Generate again to retry."
-          : `Not enough street addresses at least ${MIN_APART_M} m apart were found in ${where}. Try fewer gigs or a bigger ${drawn ? "area" : AREA_WORD[country].toLowerCase()}.`);
+          : `Not enough street addresses at least ${gap} m apart were found in ${where}. Try fewer gigs or a bigger ${drawn ? "area" : AREA_WORD[country].toLowerCase()}.`);
       }
 
+      if (drawn && list.length && gap < MIN_APART_M) toast.info("Gigs fitted to the area", `Placed at least ${gap} m apart so they fit in the drawn area.`);
       setGigs(list);
       setStatus(new Map(list.map((g) => [g.id, { state: "ready" }])));
       setOpen(new Set());
@@ -464,7 +480,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
             </label>
           </div>
           <div className="gg-row" style={{ marginTop: 4 }}>
-            <span className="wb-note">Gigs go to the chosen hosts in {COUNTRIES[country]} (hosts can only post in their own country), each at a random real street address in {drawn ? "the area drawn on the map" : area}, at least {MIN_APART_M} m apart.</span>
+            <span className="wb-note">Gigs go to the chosen hosts in {COUNTRIES[country]} (hosts can only post in their own country), each at a random real street address in {drawn ? "the area drawn on the map, spaced to fit it" : <>{area}, at least {MIN_APART_M} m apart</>}.</span>
             {unverified.length > 0 && (
               <span className="wb-note">
                 {plural(unverified.length - blocked.length, "unverified host")}: pay kept under their limit
