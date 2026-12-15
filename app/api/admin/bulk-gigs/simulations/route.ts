@@ -32,6 +32,8 @@ export interface SimSettings {
 
 export interface Simulation {
   id: string;
+  /** Simulation #1, #2, … in the order they were made (kept when others are deleted). */
+  number: number | null;
   name: string;
   country: "PH" | "US";
   area: { lat: number; lng: number }[];
@@ -100,6 +102,7 @@ function toSim(id: string, d: FirebaseFirestore.DocumentData): Simulation {
   const ms = (t: any) => (t && typeof t.toMillis === "function" ? t.toMillis() : typeof t === "number" ? t : null);
   return {
     id,
+    number: typeof d.number === "number" ? d.number : null,
     name: String(d.name ?? ""),
     country: d.country === "US" ? "US" : "PH",
     area: Array.isArray(d.area) ? d.area : [],
@@ -134,7 +137,12 @@ export async function POST(req: NextRequest) {
       const country = s.country === "US" ? "US" : s.country === "PH" ? "PH" : null;
       if (!country) return NextResponse.json({ error: "The simulation needs a country (PH or US)." }, { status: 400 });
       const doc = adminDb.collection(COL).doc();
-      await doc.set({
+      // The next number after the highest one so far (in one transaction, so two creates don't share it).
+      await adminDb.runTransaction(async (tx) => {
+        const top = await tx.get(adminDb.collection(COL).orderBy("number", "desc").limit(1));
+        const number = ((top.docs[0]?.data().number as number) ?? 0) + 1;
+        tx.set(doc, {
+        number,
         name: String(s.name ?? "").slice(0, 120) || "Gig simulation",
         country, area,
         hostIds: ids(s.hostIds).slice(0, 300),
@@ -143,6 +151,7 @@ export async function POST(req: NextRequest) {
         running: false, lastTickAt: null, lastChange: null,
         createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
         createdBy: { uid: who.uid, name: who.name },
+        });
       });
       return NextResponse.json({ sim: toSim(doc.id, (await doc.get()).data()!) });
     }

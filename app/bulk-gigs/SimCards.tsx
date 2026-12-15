@@ -16,6 +16,7 @@ import { ConfirmDialog } from "@/components/ui/Modal";
 import { GEN_COUNTRIES } from "@/lib/genAreas";
 import { addGigs, isLive, prepare, readyCount, removeGigs, simApi, tick, type SimGig, type Simulation } from "./simEngine";
 import { inPolygon, useMapArea } from "./mapArea";
+import { Flag } from "./flags";
 
 /** How often the page checks whether a running simulation is due (and redraws the countdown). */
 const CHECK_MS = 1000;
@@ -232,7 +233,7 @@ export default function SimCards() {
   };
   const areaChanged = (s: Simulation) => !!ctx.area && JSON.stringify(ctx.area) !== JSON.stringify(s.area);
 
-  const shown = (sims ?? []).filter((s) => !find.trim() || s.name.toLowerCase().includes(find.trim().toLowerCase()));
+  const shown = (sims ?? []).filter((s) => !find.trim() || `#${s.number ?? ""} ${s.name}`.toLowerCase().includes(find.trim().toLowerCase().replace(/^(\d)/, "#$1")));
   const runningN = (sims ?? []).filter((s) => s.running).length;
 
   return (
@@ -253,6 +254,7 @@ export default function SimCards() {
         .sc-line { display: flex; align-items: center; gap: 8px; padding: 8px; cursor: pointer; border-radius: 10px; }
         .sc-item:not(.on) .sc-line:hover { background: var(--bg-elevated); }
         .sc-line .nm { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .sc-line .no { font-weight: 500; color: var(--text-secondary); margin-right: 5px; font-variant-numeric: tabular-nums; }
         .sc-line .ct { font-variant-numeric: tabular-nums; }
         .sc-body { display: flex; flex-direction: column; gap: 6px; padding: 0 10px 10px; }
         .sc-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
@@ -294,8 +296,9 @@ export default function SimCards() {
               return (
                 <div key={s.id} className={`sc-item${isOpen ? " on" : ""}`}>
                   <div className="sc-line" onClick={() => open(s)} title={isOpen ? "Close it" : "Show it on the map"}>
-                    <span className="sc-dot" style={{ background: s.running ? "#16a34a" : "#94a3b8" }} />
-                    <span className="nm">{s.name}</span>
+                    <span className="sc-dot" style={{ background: s.running ? "#16a34a" : "#94a3b8" }} title={s.running ? "Running" : "Paused"} />
+                    <Flag country={s.country} />
+                    <span className="nm">{s.number != null && <span className="no">#{s.number}</span>}{s.name}</span>
                     {b ? <Loader2 size={12} className="wb-spin" /> : <span className="ct"><b style={{ color: "var(--text-primary)" }}>{count ?? "…"}</b>/{s.settings.target}</span>}
                     {s.running
                       ? <button type="button" className="sc-btn" title="Pause" disabled={!!b} onClick={(e) => { e.stopPropagation(); setRunning(s, false); }}><Pause size={12} /> Pause</button>
