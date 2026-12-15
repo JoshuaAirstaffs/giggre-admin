@@ -96,3 +96,62 @@ export async function osmAddressesAt(
   }
   return out;
 }
+
+// ── Every street in a drawn area at once (Overpass) ───────────────────────────
+// One request instead of one lookup per spot: the streets inside the area,
+// with a spot every few metres along each. Their town / province come from
+// one lookup at the area's middle.
+
+const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+const ROADS = "^(residential|living_street|unclassified|tertiary|secondary|primary|service|pedestrian)$";
+
+/** Street spots inside the polygon, as places (address + area names), in random order. */
+export async function osmStreetPlaces(poly: { lat: number; lng: number }[]): Promise<GenPlace[]> {
+  const ring = poly.length > 64 ? poly.filter((_, i) => i % Math.ceil(poly.length / 64) === 0) : poly;
+  const q = `[out:json][timeout:40];way["highway"~"${ROADS}"](poly:"${ring.map((p) => `${p.lat.toFixed(6)} ${p.lng.toFixed(6)}`).join(" ")}");out geom;`;
+  let data: any = null, lastErr = "";
+  for (const url of OVERPASS) {
+    try {
+      const res = await fetch(url, { method: "POST", body: new URLSearchParams({ data: q }), signal: AbortSignal.timeout(50_000) });
+      if (res.ok) { data = await res.json(); break; }
+      lastErr = `HTTP ${res.status}`;
+    } catch (e: any) { lastErr = e?.message ?? "failed"; }
+  }
+  if (!data) throw new Error(`Street lookup failed (${lastErr}).`);
+
+  // Town, province, country: one lookup at the middle of the area.
+  const mid = { lat: poly.reduce((a, p) => a + p.lat, 0) / poly.length, lng: poly.reduce((a, p) => a + p.lng, 0) / poly.length };
+  const r = await nominatim("reverse", { lat: String(mid.lat), lon: String(mid.lng), zoom: "14", addressdetails: "1" }).catch(() => null);
+  const a = r?.address ?? {};
+  const place = placeOf(a);
+  const tail = [a.suburb ?? a.neighbourhood ?? a.quarter, a.city ?? a.town ?? a.municipality ?? a.village, a.state ?? a.region, a.country].filter(Boolean);
+
+  const ways: { name?: string; pts: { lat: number; lng: number }[] }[] = (data?.elements ?? []).map((w: any) => ({
+    name: w?.tags?.name,
+    pts: (w?.geometry ?? []).map((g: any) => ({ lat: Number(g.lat), lng: Number(g.lon) })).filter((p: any) => Number.isFinite(p.lat) && Number.isFinite(p.lng)),
+  }));
+  const named = ways.filter((w) => w.name);
+  /** A street name for a spot: its own, else the nearest named street within 400 m. */
+  const nameAt = (w: { name?: string }, p: { lat: number; lng: number }) => {
+    if (w.name) return w.name;
+    let best = "", bestD = 400;
+    for (const n of named) for (const q of n.pts) { const d = distanceM(p, q); if (d < bestD) { bestD = d; best = n.name!; } }
+    return best;
+  };
+  const out: GenPlace[] = [];
+  for (const w of ways) {
+    // A spot every ~40 m along the street (Overpass gives the street's corners).
+    for (let i = 0; i < w.pts.length; i++) {
+      const p = w.pts[i], next = w.pts[i + 1];
+      const steps = next ? Math.max(1, Math.floor(distanceM(p, next) / 40)) : 1;
+      for (let k = 0; k < steps; k++) {
+        const t = k / steps;
+        const pt = next ? { lat: p.lat + (next.lat - p.lat) * t, lng: p.lng + (next.lng - p.lng) * t } : p;
+        const street = nameAt(w, pt);
+        out.push({ address: [street || "Residential street", ...tail].join(", "), lat: pt.lat, lng: pt.lng, place });
+      }
+    }
+  }
+  for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+  return out;
+}

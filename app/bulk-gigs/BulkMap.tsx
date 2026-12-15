@@ -149,17 +149,17 @@ export default function BulkMap() {
   const finish = () => { if (draft.length >= 3) setArea(draft); setDrawing(false); setDraft([]); };
   const cancel = () => { setDrawing(false); setDraft([]); setCircle(null); };
   // Circle: press = centre, drag = size, release = done (a tiny drag is ignored).
+  // The centre is kept in a ref so finishing doesn't update other state from inside a state update.
+  const centerRef = useRef<LatLng | null>(null);
   const onCircle = (phase: CirclePhase, p: LatLng) => {
-    if (phase === "start") { setCircle({ center: p, radiusM: 0 }); return; }
-    setCircle((c) => {
-      if (!c) return c;
-      const radiusM = distanceM(c.center, p);
-      if (phase === "end") {
-        if (radiusM >= 50) { setArea(circleToPolygon(c.center, radiusM)); setDrawing(false); return null; }
-        return null;
-      }
-      return { ...c, radiusM };
-    });
+    if (phase === "start") { centerRef.current = p; setCircle({ center: p, radiusM: 0 }); return; }
+    const center = centerRef.current;
+    if (!center) return;
+    const radiusM = distanceM(center, p);
+    if (phase === "move") { setCircle({ center, radiusM }); return; }
+    centerRef.current = null;
+    setCircle(null);
+    if (radiusM >= 50) { setArea(circleToPolygon(center, radiusM)); setDrawing(false); }
   };
 
   return (

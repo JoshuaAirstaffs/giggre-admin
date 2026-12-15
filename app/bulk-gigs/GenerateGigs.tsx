@@ -24,7 +24,7 @@ import { distanceM, generateGigs, minPay, takenKey, usableSkills, type GenGig, t
 import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import { callRow } from "./bulkUi";
 import { inPolygon, polygonBounds, polygonKm2, useMapArea, type MapPin } from "./mapArea";
-import { HAS_GOOGLE_KEY, osmAddressesAt, osmAreaBounds } from "./osmFallback";
+import { HAS_GOOGLE_KEY, osmAddressesAt, osmAreaBounds, osmStreetPlaces } from "./osmFallback";
 
 const MAX_GEN = 1000;
 /** Gigs posted at the same time (never two for one host at once). */
@@ -242,6 +242,30 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
       const pending = [...list];
       const budget = list.length * POINTS_PER_GIG + 200;
       let sent = 0, lookupFailed = false;
+
+      // Test map (no Google key) + drawn area: take every street in the area
+      // in one request and place the gigs along them, instead of one slow
+      // lookup per spot. If that fails, the spot-by-spot lookup below runs.
+      if (!HAS_GOOGLE_KEY && drawn) {
+        setBusy("Getting the streets in the drawn area (one request, up to a minute)…");
+        const pool = await osmStreetPlaces(drawn).catch(() => null);
+        if (pool?.length) {
+          const spots = pool.filter((p) => inside(p));
+          while (pending.length && !stopRef.current) {
+            for (const p of spots) {
+              if (!pending.length) break;
+              if (!apart(p)) continue;
+              const g = pending.shift()!;
+              used.push(p);
+              Object.assign(g, { address: p.address, lat: p.lat, lng: p.lng, place: p.place });
+            }
+            if (!pending.length || gap <= MIN_GAP_M) break;
+            gap = Math.max(MIN_GAP_M, Math.round(gap * 0.7));
+          }
+          sent = budget; // done: skip the spot-by-spot lookup
+        }
+      }
+
       while (pending.length && sent < budget && !stopRef.current) {
         const want = HAS_GOOGLE_KEY ? Math.min(60, Math.max(20, pending.length * 2)) : Math.min(10, pending.length * 2);
         const points: { lat: number; lng: number }[] = [];
