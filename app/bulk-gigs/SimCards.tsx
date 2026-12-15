@@ -83,7 +83,10 @@ export default function SimCards() {
   useEffect(() => {
     ctx?.posted$.on(async (ids, places) => {
       try {
-        const openId = ctx.activeSimId;
+        // Into the open simulation only if it's still its own area; a new area
+        // (a new circle / drawing) always makes a separate simulation.
+        const openSim = sims?.find((x) => x.id === ctx.activeSimId);
+        const openId = openSim && ctx.area && JSON.stringify(ctx.area) === JSON.stringify(openSim.area) ? openSim.id : null;
         if (openId) {
           const s = await simApi.addGigs(openId, ids);
           putSim(s); await loadGigs(s.id);
@@ -97,7 +100,7 @@ export default function SimCards() {
         const s = await simApi.create({ name, country: ctx.country, area: ctx.area, hostIds: ctx.chosenHosts, gigIds: ids, settings: { target: ids.length, everyMin: 10, changeMin: 1, changeMax: Math.max(2, Math.round(ids.length / 6)) } });
         setSims((xs) => [s, ...(xs ?? [])]);
         await loadGigs(s.id);
-        ctx.setActiveSimId(s.id);
+        ctx.setActiveSimId(null);
         toast.success("Gig simulation saved", `"${s.name}" · ${ids.length} gigs. Run it from its card.`);
       } catch (e: any) { toast.error("Couldn't save the simulation", e.message); }
     });
