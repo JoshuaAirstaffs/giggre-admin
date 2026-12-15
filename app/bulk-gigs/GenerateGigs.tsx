@@ -78,8 +78,8 @@ async function areaBounds(country: Country, name: string): Promise<{ bounds: Bou
 }
 
 /** Real street addresses at the given points, or null where there's none (api/admin/bulk-gigs/places). */
-async function addressesAt(points: { lat: number; lng: number }[], stop?: () => boolean): Promise<(GenPlace | null)[]> {
-  if (!HAS_GOOGLE_KEY) return osmAddressesAt(points, undefined, stop); // local testing without a Google key
+async function addressesAt(points: { lat: number; lng: number }[], stop?: () => boolean, onEach?: (n: number) => void): Promise<(GenPlace | null)[]> {
+  if (!HAS_GOOGLE_KEY) return osmAddressesAt(points, onEach, stop); // local testing without a Google key
   const token = await auth.currentUser?.getIdToken();
   const res = await fetch("/api/admin/bulk-gigs/places", {
     method: "POST",
@@ -248,7 +248,8 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
         sent += points.length;
         setBusy(`Finding street addresses in ${where}: ${list.length - pending.length}/${list.length}…`);
         let found: (GenPlace | null)[] = [];
-        try { found = await addressesAt(points, () => stopRef.current); } catch { lookupFailed = true; break; }
+        const doneNow = list.length - pending.length;
+        try { found = await addressesAt(points, () => stopRef.current, (n) => setBusy(`Finding street addresses in ${where}: ${doneNow}/${list.length} found · checking spot ${n}/${points.length}…`)); } catch { lookupFailed = true; break; }
         for (const p of found) {
           if (!pending.length) break;
           if (!p) continue;

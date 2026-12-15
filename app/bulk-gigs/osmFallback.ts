@@ -42,7 +42,8 @@ async function nominatim(path: string, params: Record<string, string>): Promise<
   const wait = last + SPACING_MS - Date.now();
   if (wait > 0) await sleep(wait);
   last = Date.now();
-  const res = await fetch(`${NOMINATIM}/${path}?${new URLSearchParams({ format: "jsonv2", "accept-language": "en", ...params })}`);
+  // A lookup that hangs must not freeze Generate.
+  const res = await fetch(`${NOMINATIM}/${path}?${new URLSearchParams({ format: "jsonv2", "accept-language": "en", ...params })}`, { signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(`OpenStreetMap lookup failed (HTTP ${res.status}).`);
   return res.json();
 }
