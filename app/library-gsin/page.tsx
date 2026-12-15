@@ -120,11 +120,14 @@ export default function GsinLibraryPage() {
   return (
     <AdminLayout title="GSIN Library" subtitle="Categories, sub-categories and task types that give every gig its GSINS and GSKU codes (admin only)">
       <style>{GP_STYLES + `
-        .gl-grid { display: grid; grid-template-columns: 240px 240px minmax(0, 1fr); gap: 14px; align-items: start; }
+        /* Sized by the room the page really has (sidebar open or collapsed), not the window. */
+        .gl-wrap { container-type: inline-size; }
+        .gl-grid { display: grid; grid-template-columns: 250px 250px minmax(0, 1fr); gap: 14px; align-items: start; }
         .gl-grid > .gp-card { min-width: 0; }
-        /* Not enough room for three columns → task types get their own full-width row. */
-        @media (max-width: 1500px) { .gl-grid { grid-template-columns: 1fr 1fr; } .gl-tasks { grid-column: 1 / -1; } }
-        @media (max-width: 800px) { .gl-grid { grid-template-columns: 1fr; } }
+        .gl-grid .gp-title { white-space: nowrap; }
+        /* The task table needs ~900px → below that, task types get their own full-width row. */
+        @container (max-width: 1440px) { .gl-grid { grid-template-columns: 1fr 1fr; } .gl-tasks { grid-column: 1 / -1; } }
+        @container (max-width: 640px) { .gl-grid { grid-template-columns: 1fr; } }
         .gl-list { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
         .gl-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid transparent; cursor: pointer; background: transparent; color: var(--text-secondary); font-family: inherit; font-size: 13px; text-align: left; width: 100%; }
         .gl-item:hover { background: var(--bg-elevated); color: var(--text-primary); }
@@ -151,7 +154,7 @@ export default function GsinLibraryPage() {
 
       {loadError ? <div className="gp-empty" style={{ color: "var(--red)" }}>{loadError}</div>
         : cats == null ? <SkeletonRows /> : (
-          <div className="gl-grid">
+          <div className="gl-wrap"><div className="gl-grid">
             {/* Categories */}
             <div className="gp-card">
               <div className="gp-head">
@@ -244,7 +247,7 @@ export default function GsinLibraryPage() {
                   </div>
                 )}
             </div>
-          </div>
+          </div></div>
         )}
 
       {modal === "cat" && (
