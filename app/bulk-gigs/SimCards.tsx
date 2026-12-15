@@ -32,13 +32,32 @@ export default function SimCards() {
   const [collapsed, setCollapsed] = useState(false);
   const [confirmDel, setConfirmDel] = useState<Simulation | null>(null);
   const [, setNow] = useState(0);
+  /** Gigs that just came or went, for the map's glow (~2 s). */
+  const [flash, setFlash] = useState<Map<string, { kind: "new" | "gone"; gig: SimGig }>>(new Map());
+  const FLASH_MS = 2500;
   const running = useRef(false);
 
   const setBusyFor = (id: string, msg: string) => setBusy((m) => { const n = new Map(m); if (msg) n.set(id, msg); else n.delete(id); return n; });
   const putSim = (s: Simulation) => setSims((xs) => (xs ?? []).map((x) => (x.id === s.id ? s : x)));
+  // What the map last showed per simulation (to see what came and went).
+  const liveRef = useRef<Map<string, SimGig[]>>(new Map());
   const loadGigs = async (id: string) => {
     const g = await simApi.gigs(id);
-    setLive((m) => new Map(m).set(id, g));
+    const before = liveRef.current.get(id);
+    liveRef.current = new Map(liveRef.current).set(id, g);
+    setLive(liveRef.current);
+    // New gigs glow, gone ones glow red and fade (not on the first load).
+    if (before) {
+      const was = new Map(before.filter(isLive).map((x) => [x.id, x]));
+      const now = new Set(g.filter(isLive).map((x) => x.id));
+      const changes = new Map<string, { kind: "new" | "gone"; gig: SimGig }>();
+      for (const x of g) if (isLive(x) && !was.has(x.id)) changes.set(x.id, { kind: "new", gig: x });
+      for (const x of was.values()) if (!now.has(x.id)) changes.set(x.id, { kind: "gone", gig: x });
+      if (changes.size) {
+        setFlash((f) => new Map([...f, ...changes]));
+        setTimeout(() => setFlash((f) => { const n = new Map(f); for (const k of changes.keys()) n.delete(k); return n; }), FLASH_MS);
+      }
+    }
     return g;
   };
   const reload = async () => {
@@ -74,16 +93,19 @@ export default function SimCards() {
     });
   });
 
-  // The open simulation's gigs as map pins.
-  const active = sims?.find((s) => s.id === ctx?.activeSimId) ?? null;
-  const activeGigs = active ? live.get(active.id) : undefined;
+  // Every simulation's live gigs on the map (straight from the database), plus
+  // the ones that just went, briefly, so each change shows on the map.
   useEffect(() => {
     if (!ctx) return;
-    ctx.setSimPins((activeGigs ?? []).filter((g) => isLive(g) && g.lat != null && g.lng != null).map((g) => ({
+    const pin = (g: SimGig, f?: "new" | "gone") => ({
       id: `sim:${g.id}`, lat: g.lat!, lng: g.lng!, title: g.title, host: g.hostId, address: g.address,
-      state: "posted", gigId: g.id, note: g.applicants ? `${g.applicants} applicant${g.applicants === 1 ? "" : "s"}` : undefined,
-    })));
-  }, [activeGigs]); // eslint-disable-line react-hooks/exhaustive-deps
+      state: "posted" as const, gigId: g.id, flash: f,
+      note: f === "gone" ? "Gone (taken)" : g.applicants ? `${g.applicants} applicant${g.applicants === 1 ? "" : "s"}` : undefined,
+    });
+    const out = [...live.values()].flat().filter((g) => isLive(g) && g.lat != null && g.lng != null).map((g) => pin(g, flash.get(g.id)?.kind));
+    for (const [, f] of flash) if (f.kind === "gone" && f.gig.lat != null && f.gig.lng != null) out.push(pin(f.gig, "gone"));
+    ctx.setSimPins(out);
+  }, [live, flash]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Running: each due simulation makes one change, one at a time ──────────
   const step = async (s: Simulation) => {

@@ -18,7 +18,9 @@ export const recommendedHosts = (gigs: number, available: number) => Math.max(1,
 
 /** A gig on the map: the generated batch, plus every gig posted from this page. */
 export type PinState = "ready" | "posting" | "posted" | "duplicate" | "failed";
-export interface MapPin { id: string; lat: number; lng: number; title: string; host: string; address: string; state: PinState; gigId?: string; note?: string }
+export interface MapPin { id: string; lat: number; lng: number; title: string; host: string; address: string; state: PinState; gigId?: string; note?: string;
+  /** A simulation change just now: "new" glows, "gone" glows red and then disappears. */
+  flash?: "new" | "gone" }
 
 export const PIN_LOOK: Record<PinState, { color: string; label: string }> = {
   ready: { color: "#f97316", label: "Generated, not posted" },
