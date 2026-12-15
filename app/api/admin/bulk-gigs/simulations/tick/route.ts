@@ -5,10 +5,11 @@
 // through the same Bulk Open Gigs routes, called in-process as
 // "System (Simulation)" (system.ts).
 //
-//   GET or POST, Authorization: Bearer <SIM_TICK_SECRET or CRON_SECRET>
+//   GET or POST, Authorization: Bearer <24/7 runner key>
 //     → { ran: [{ id, name, change }], waiting, errors }
 //
-// Without a secret configured it only answers in local development.
+// The runner key is made on the Bulk Open Gigs page (system.ts); SIM_TICK_SECRET
+// or CRON_SECRET also work if set. In local development it answers without one.
 
 import { NextRequest, NextResponse } from "next/server";
 import { skillsByName } from "@/lib/bulkGigs.server";
@@ -17,7 +18,7 @@ import { POST as bulkPost } from "@/app/api/admin/bulk-gigs/route";
 import { POST as hostGigsPost } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import { POST as placesPost } from "@/app/api/admin/bulk-gigs/places/route";
 import { POST as simsPost } from "@/app/api/admin/bulk-gigs/simulations/route";
-import { configuredSecret, systemSecret } from "../system";
+import { isRunnerKey, markRunnerUsed, systemSecret } from "../system";
 
 export const maxDuration = 60;
 /** Stop starting new simulations after this long (the rest go next call, most overdue first). */
@@ -50,8 +51,9 @@ setSimServer({
 });
 
 async function run(req: NextRequest) {
-  const secret = configuredSecret();
-  if (secret ? req.headers.get("Authorization") !== `Bearer ${secret}` : process.env.NODE_ENV !== "development") {
+  const auth = req.headers.get("Authorization");
+  const token = auth?.startsWith("Bearer ") ? auth.slice(7).trim() : null;
+  if (!(await isRunnerKey(token)) && !(process.env.NODE_ENV === "development" && !token)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -74,6 +76,7 @@ async function run(req: NextRequest) {
       errors.push({ id: s.id, name: s.name, error: String(e?.message ?? e) });
     }
   }
+  if (token) await markRunnerUsed(ran.length).catch(() => {});
   return NextResponse.json({ ran, waiting: due.length - i, errors });
 }
 

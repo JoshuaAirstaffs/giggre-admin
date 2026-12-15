@@ -10,11 +10,11 @@
 // While a simulation runs, this page makes its changes on schedule (simEngine).
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, FastForward, Layers, Search, Settings2, Loader2, MapPinned, Minus, Pause, Play, Plus, Trash2, X } from "lucide-react";
+import { ChevronLeft, Copy, FastForward, KeyRound, Layers, Search, Settings2, Loader2, MapPinned, Minus, Pause, Play, Plus, Trash2, X } from "lucide-react";
 import { toast } from "@/components/ui/Toaster";
 import { ConfirmDialog } from "@/components/ui/Modal";
 import { GEN_COUNTRIES } from "@/lib/genAreas";
-import { addGigs, isLive, prepare, readyCount, removeGigs, simApi, tick, type SimGig, type Simulation } from "./simEngine";
+import { addGigs, isLive, prepare, readyCount, removeGigs, simApi, tick, type RunnerInfo, type SimGig, type Simulation } from "./simEngine";
 import { inPolygon, useMapArea } from "./mapArea";
 import { Flag } from "./flags";
 
@@ -174,6 +174,24 @@ export default function SimCards() {
     return () => clearInterval(t);
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ── 24/7 runner (simulations/tick, called by GitHub Actions) ──────────────
+  const [runner, setRunner] = useState<RunnerInfo | null>(null);
+  const [runnerKey, setRunnerKey] = useState<string | null>(null);
+  const [confirmKey, setConfirmKey] = useState(false);
+  const loadRunner = () => simApi.runnerInfo().then(setRunner).catch(() => {});
+  useEffect(() => {
+    if (!sideOpen) return;
+    loadRunner();
+    const t = setInterval(loadRunner, 60_000);
+    return () => clearInterval(t);
+  }, [sideOpen]);
+  const makeKey = async () => {
+    setConfirmKey(false);
+    try { setRunnerKey(await simApi.runnerKey()); loadRunner(); }
+    catch (e: any) { toast.error("Couldn't make the key", e.message); }
+  };
+  const copy = (t: string) => navigator.clipboard.writeText(t).then(() => toast.success("Copied")).catch(() => toast.error("Couldn't copy", "Select it and copy by hand."));
+
   const openRef = useRef<((s: Simulation) => void) | null>(null);
   // A simulation's area clicked on the map: open the sidebar, select it, and highlight its row.
   const [lit, setLit] = useState<string | null>(null);
@@ -285,6 +303,10 @@ export default function SimCards() {
         .sc-btn.blue { background: var(--blue); border-color: var(--blue); color: #fff; }
         .sc-btn.icon { padding: 4px 6px; }
         .sc-num { width: 52px; font: inherit; font-size: 11.5px; padding: 3px 5px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-primary); }
+        .sc-runner { border-top: 1px solid var(--border); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; color: var(--text-secondary); }
+        .sc-runner b { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text-primary); }
+        .sc-key { display: flex; flex-direction: column; gap: 5px; }
+        .sc-key code { font-size: 11px; padding: 1px 5px; border-radius: 4px; background: var(--bg-elevated); color: var(--text-primary); }
         .sc-empty { font-size: 12px; color: var(--text-secondary); padding: 8px 6px; line-height: 1.45; }
       `}</style>
 
@@ -363,7 +385,37 @@ export default function SimCards() {
               );
             })}
         </div>
+        <div className="sc-runner">
+          <b><KeyRound size={13} /> 24/7 runner</b>
+          {!runner ? <span>…</span>
+            : !runner.set ? <span>Off: simulations run only while this page is open.</span>
+            : runner.lastUsedAt && Date.now() - runner.lastUsedAt < 15 * 60_000
+              ? <span style={{ color: "var(--green, #16a34a)" }}>On · last ran {ago(runner.lastUsedAt)}{runner.lastRan ? ` (${runner.lastRan} changed)` : ""}</span>
+              : <span style={{ color: "var(--amber, #d97706)" }}>Key made{runner.createdBy ? ` by ${runner.createdBy}` : ""}; the scheduler hasn't called {runner.lastUsedAt ? `since ${ago(runner.lastUsedAt)}` : "yet"}.</span>}
+          {runnerKey ? (
+            <div className="sc-key">
+              <span>Copy it now: it is shown only once. In GitHub (repo → Settings → Secrets and variables → Actions) add:</span>
+              <span><code>SIM_TICK_SECRET</code></span>
+              <div className="sc-row"><input className="sc-num" style={{ flex: 1, width: "auto" }} readOnly value={runnerKey} onFocus={(e) => e.target.select()} /><button type="button" className="sc-btn icon" title="Copy" onClick={() => copy(runnerKey)}><Copy size={12} /></button></div>
+              <span><code>ADMIN_URL</code></span>
+              <div className="sc-row"><input className="sc-num" style={{ flex: 1, width: "auto" }} readOnly value={typeof window !== "undefined" ? window.location.origin : ""} onFocus={(e) => e.target.select()} /><button type="button" className="sc-btn icon" title="Copy" onClick={() => copy(window.location.origin)}><Copy size={12} /></button></div>
+              <button type="button" className="sc-btn" onClick={() => setRunnerKey(null)}>Done</button>
+            </div>
+          ) : (
+            <button type="button" className="sc-btn" style={{ alignSelf: "flex-start" }} onClick={() => (runner?.set ? setConfirmKey(true) : makeKey())}>
+              <KeyRound size={12} /> {runner?.set ? "Make a new key" : "Make the runner key"}
+            </button>
+          )}
+        </div>
       </aside>
+      <ConfirmDialog
+        open={confirmKey}
+        onClose={() => setConfirmKey(false)}
+        onConfirm={makeKey}
+        title="Make a new 24/7 runner key?"
+        confirmLabel="Make a new key"
+        message="The current key stops working right away: put the new one in GitHub (SIM_TICK_SECRET), or simulations run only while this page is open."
+      />
       <ConfirmDialog
         open={!!confirmDel}
         onClose={() => setConfirmDel(null)}

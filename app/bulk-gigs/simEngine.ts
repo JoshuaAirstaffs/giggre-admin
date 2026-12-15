@@ -14,6 +14,7 @@ import { distanceM, generateGigs, type GenGig } from "@/lib/genGigs";
 import type { GenPlace } from "@/app/api/admin/bulk-gigs/places/route";
 import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import type { SimGig, SimSettings, Simulation } from "@/app/api/admin/bulk-gigs/simulations/route";
+import type { RunnerInfo } from "@/app/api/admin/bulk-gigs/simulations/system";
 import { hostsFromFound, toRow } from "./genHosts";
 import { SIM_SCHEDULE, inPolygon, polygonBounds, polygonKm2, type LatLng } from "./geo";
 import { HAS_GOOGLE_KEY, osmAddressesAt, osmStreetPlaces } from "./osmFallback";
@@ -62,7 +63,7 @@ function toZone(ms: number, zone: string): number {
   return ms + (here - zoneOffsetMin(zone, ms)) * 60_000;
 }
 
-export type { SimGig, SimSettings, Simulation };
+export type { RunnerInfo, SimGig, SimSettings, Simulation };
 
 async function post<T extends object>(url: string, body: object): Promise<T> {
   const r = await send(url, body);
@@ -80,6 +81,8 @@ export const simApi = {
   remove: (id: string) => post<{ ok: boolean }>(SIMS, { action: "delete", id }),
   gigs: (id: string) => post<{ gigs: SimGig[] }>(SIMS, { action: "gigs", id }).then((r) => r.gigs),
   /** Dated gigs whose time is over and nobody took become "expired" (like the daily expiry). */
+  runnerInfo: () => post<{ runner: RunnerInfo }>(SIMS, { action: "runnerInfo" }).then((r) => r.runner),
+  runnerKey: () => post<{ key: string }>(SIMS, { action: "runnerKey" }).then((r) => r.key),
   claim: (id: string) => post<{ claimed: boolean }>(SIMS, { action: "claim", id }).then((r) => r.claimed),
   expire: (id: string) => post<{ sim: Simulation; expired: string[] }>(SIMS, { action: "expire", id }).then((r) => r.expired),
 };

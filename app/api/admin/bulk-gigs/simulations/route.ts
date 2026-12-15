@@ -9,6 +9,8 @@
 //   POST { action: "addGigs" | "removeGigs", id, gigIds } → { sim }
 //   POST { action: "delete", id }                   → { ok }   (the gigs stay; delete them first if wanted)
 //   POST { action: "gigs", id }                     → { gigs } (live state of the simulation's gigs)
+//   POST { action: "runnerInfo" }                   → { runner } (is the 24/7 runner set up, when it last ran)
+//   POST { action: "runnerKey" }                    → { key }  (super admin: a new 24/7 runner key, shown once)
 //   POST { action: "claim", id }                    → { claimed } (a running simulation that is due is
 //                                                     taken for one change, so the page and the server
 //                                                     runner never make the same change twice)
@@ -20,7 +22,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
-import { SYSTEM_ACTOR, isSystemCall } from "./system";
+import { SYSTEM_ACTOR, isSystemCall, newRunnerKey, runnerInfo } from "./system";
 
 const COL = "gig_simulations";
 const MAX_POINTS = 200;
@@ -91,7 +93,7 @@ async function authorize(req: NextRequest) {
     admin && admin.isActive !== false && admin.isPending !== true &&
     (admin.role === "super_admin" || (Array.isArray(admin.permissions) && admin.permissions.includes("bulk-gigs")));
   if (!allowed) return { error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
-  return { uid: decoded.uid, name: String(admin.name ?? decoded.email ?? "Admin"), email: decoded.email ?? null };
+  return { uid: decoded.uid, name: String(admin.name ?? decoded.email ?? "Admin"), email: decoded.email ?? null, superAdmin: admin.role === "super_admin" };
 }
 
 const num = (v: unknown, min: number, max: number, dflt: number) => {
@@ -148,6 +150,21 @@ export async function POST(req: NextRequest) {
     if (action === "list") {
       const snap = await adminDb.collection(COL).orderBy("createdAt", "desc").limit(200).get();
       return NextResponse.json({ sims: snap.docs.map((d) => toSim(d.id, d.data())) });
+    }
+
+    if (action === "runnerInfo") return NextResponse.json({ runner: await runnerInfo() });
+    if (action === "runnerKey") {
+      if (!("superAdmin" in who) || !who.superAdmin) return NextResponse.json({ error: "Only a super admin can make the 24/7 runner key." }, { status: 403 });
+      const key = await newRunnerKey({ uid: who.uid, name: who.name });
+      await adminDb.collection("activityLogs").add({
+        actorId: who.uid, actorName: who.name, actorEmail: who.email,
+        module: "gig_management", action: "settings_updated",
+        description: "Made a new 24/7 runner key for gig simulations (the old one no longer works).",
+        targetSection: null, targetId: null, targetName: null, affectedFiles: ["gig_simulations_config/runner"],
+        meta: { from: null, to: null, other: {} },
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      return NextResponse.json({ key });
     }
 
     if (action === "create") {

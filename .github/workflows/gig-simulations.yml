@@ -2,9 +2,11 @@
 # simulation that is due makes one change, with no admin page open.
 # It calls app/api/admin/bulk-gigs/simulations/tick on the live admin.
 #
-# Needs two repository secrets (Settings → Secrets and variables → Actions):
-#   ADMIN_URL        the live admin's address, e.g. https://admin.example.com
-#   SIM_TICK_SECRET  the same value as SIM_TICK_SECRET (or CRON_SECRET) in Vercel
+# Needs two repository secrets (Settings → Secrets and variables → Actions),
+# both shown on the live admin: Bulk Open Gigs → Gig simulations → 24/7 runner
+# → "Make the runner key" (nothing to set in Vercel):
+#   ADMIN_URL        the live admin's address
+#   SIM_TICK_SECRET  the runner key
 # Until both are set, each run just says so and stops (no error).
 # GitHub runs schedules from the default branch only, so this starts after the merge.
 
