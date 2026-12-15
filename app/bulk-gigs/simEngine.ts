@@ -1,0 +1,160 @@
+"use client";
+
+// Gig simulations, the page side: talking to the simulations route, and one
+// "tick" of a running simulation (some gigs go as if workers took them, new
+// ones come), using the existing Bulk Open Gigs tools:
+//   - new gigs: lib/genGigs (same generator as Generate gigs), a real street
+//     spot inside the simulation's area, posted through /api/admin/bulk-gigs
+//   - gigs going: host-gigs "delete", which never deletes a gig that has
+//     applicants or workers (those stay, so real workers can still get them)
+// While testing, the open page runs the ticks; a server scheduler can later
+// call the same steps.
+
+import { auth } from "@/lib/firebase";
+import { readApiJson } from "@/lib/apiResponse";
+import { loadSkillNames } from "@/lib/bulkGigs";
+import { distanceM, generateGigs, type GenGig } from "@/lib/genGigs";
+import type { GenPlace } from "@/app/api/admin/bulk-gigs/places/route";
+import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
+import type { SimGig, SimSettings, Simulation } from "@/app/api/admin/bulk-gigs/simulations/route";
+import { HOST_BATCH, callRow } from "./bulkUi";
+import { hostsFromFound, toRow } from "./genHosts";
+import { inPolygon, polygonBounds, polygonKm2, type LatLng } from "./mapArea";
+import { HAS_GOOGLE_KEY, osmStreetPlaces } from "./osmFallback";
+
+export type { SimGig, SimSettings, Simulation };
+
+async function post<T extends object>(url: string, body: object): Promise<T> {
+  const token = await auth.currentUser?.getIdToken();
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+  const data = await readApiJson<T>(res);
+  if (!res.ok) throw new Error(data.error ?? `Request failed (HTTP ${res.status}).`);
+  return data;
+}
+
+const SIMS = "/api/admin/bulk-gigs/simulations";
+export const simApi = {
+  list: () => post<{ sims: Simulation[] }>(SIMS, { action: "list" }).then((r) => r.sims),
+  create: (sim: Partial<Simulation>) => post<{ sim: Simulation }>(SIMS, { action: "create", sim }).then((r) => r.sim),
+  update: (id: string, patch: Record<string, unknown>) => post<{ sim: Simulation }>(SIMS, { action: "update", id, patch }).then((r) => r.sim),
+  addGigs: (id: string, gigIds: string[]) => post<{ sim: Simulation }>(SIMS, { action: "addGigs", id, gigIds }).then((r) => r.sim),
+  removeGigs: (id: string, gigIds: string[]) => post<{ sim: Simulation }>(SIMS, { action: "removeGigs", id, gigIds }).then((r) => r.sim),
+  remove: (id: string) => post<{ ok: boolean }>(SIMS, { action: "delete", id }),
+  gigs: (id: string) => post<{ gigs: SimGig[] }>(SIMS, { action: "gigs", id }).then((r) => r.gigs),
+};
+
+/** A gig still up for grabs: open, nobody applied, nobody hired. */
+export const isLive = (g: SimGig) => g.exists && g.status === "open";
+const takeable = (g: SimGig) => isLive(g) && g.applicants === 0 && g.filled === 0;
+
+const rnd = (a: number, b: number) => a + Math.floor(Math.random() * (b - a + 1));
+const shuffle = <T,>(xs: T[]) => { for (let i = xs.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [xs[i], xs[j]] = [xs[j], xs[i]]; } return xs; };
+
+// ── Removing ─────────────────────────────────────────────────────────────────
+
+/** Deletes up to `n` of the simulation's gigs nobody has applied to. Returns how many went. */
+export async function removeGigs(sim: Simulation, live: SimGig[], n: number): Promise<number> {
+  const pick = shuffle(live.filter(takeable)).slice(0, n);
+  if (!pick.length) return 0;
+  const hostIds = [...new Set(pick.map((g) => g.hostId))];
+  const r = await post<{ deleted: { id: string }[]; skipped: { id: string; reason: string }[] }>("/api/admin/bulk-gigs/host-gigs", { action: "delete", hostIds, gigIds: pick.map((g) => g.id) });
+  const gone = [...r.deleted.map((d) => d.id), ...r.skipped.filter((s) => s.reason === "Already deleted").map((s) => s.id)];
+  if (gone.length) await simApi.removeGigs(sim.id, gone);
+  return r.deleted.length;
+}
+
+// ── Adding ───────────────────────────────────────────────────────────────────
+
+/** Street spots per simulation area (one Overpass request each, test map only). */
+const streetCache = new Map<string, GenPlace[]>();
+
+async function googleSpots(area: LatLng[], want: number): Promise<GenPlace[]> {
+  const b = polygonBounds(area);
+  const points: LatLng[] = [];
+  for (let t = 0; points.length < Math.min(60, want * 4) && t < 5000; t++) {
+    const p = { lat: b.south + Math.random() * (b.north - b.south), lng: b.west + Math.random() * (b.east - b.west) };
+    if (inPolygon(p, area)) points.push(p);
+  }
+  const r = await post<{ places?: (GenPlace | null)[] }>("/api/admin/bulk-gigs/places", { points });
+  return (r.places ?? []).filter((p): p is GenPlace => !!p && inPolygon(p, area));
+}
+
+/** `n` real street spots in the area, apart from each other and from `avoid`. */
+async function spotsIn(sim: Simulation, n: number, avoid: LatLng[]): Promise<GenPlace[]> {
+  let pool: GenPlace[];
+  if (HAS_GOOGLE_KEY) pool = await googleSpots(sim.area, n);
+  else {
+    const key = `${sim.id}:${JSON.stringify(sim.area)}`;
+    if (!streetCache.has(key)) streetCache.set(key, await osmStreetPlaces(sim.area));
+    pool = shuffle([...streetCache.get(key)!]).filter((p) => inPolygon(p, sim.area));
+  }
+  pool = pool.filter((p) => !p.place.countryCode || p.place.countryCode === sim.country);
+  // Spaced like Generate gigs does for a drawn area: the gap fits the target.
+  let gap = Math.round(Math.min(500, Math.max(30, 0.6 * Math.sqrt((polygonKm2(sim.area) * 1e6) / Math.max(1, sim.settings.target)))));
+  const out: GenPlace[] = [];
+  while (out.length < n && gap >= 30) {
+    for (const p of pool) {
+      if (out.length >= n) break;
+      if ([...avoid, ...out].every((q) => distanceM(p, q) >= gap)) out.push(p);
+    }
+    gap = gap > 30 ? Math.max(30, Math.round(gap * 0.7)) : 0;
+  }
+  return out;
+}
+
+/** Posts `n` new gigs for the simulation's hosts inside its area. Returns the new gig IDs. */
+export async function addGigs(sim: Simulation, live: SimGig[], n: number): Promise<string[]> {
+  if (!sim.hostIds.length) throw new Error("This simulation has no hosts.");
+  // The hosts as Generate gigs sees them (their currency, limits and titles taken).
+  const found: HostGigsResult = { hosts: [], gigs: [] };
+  for (let i = 0; i < sim.hostIds.length; i += HOST_BATCH) {
+    const part = await post<HostGigsResult>("/api/admin/bulk-gigs/host-gigs", { action: "search", hosts: sim.hostIds.slice(i, i + HOST_BATCH) });
+    found.hosts.push(...part.hosts);
+    found.gigs.push(...part.gigs);
+  }
+  const hosts = hostsFromFound(found).filter((h) => h.countryCode === sim.country);
+  if (!hosts.length) throw new Error(`None of this simulation's hosts is in ${sim.country}.`);
+  const skills = await loadSkillNames();
+  let list: GenGig[] = generateGigs(n, hosts, skills, { flexiblePct: 30, daysAhead: 30, tagalogPct: sim.country === "PH" ? 80 : 0 });
+  const avoid = live.filter(isLive).flatMap((g) => (g.lat != null && g.lng != null ? [{ lat: g.lat, lng: g.lng }] : []));
+  const spots = await spotsIn(sim, list.length, avoid);
+  list = list.slice(0, spots.length);
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const batchId = `sim_${sim.id}`;
+  const made: string[] = [];
+  for (const [i, g] of list.entries()) {
+    const p = spots[i];
+    Object.assign(g, { address: p.address, lat: p.lat, lng: p.lng, place: p.place });
+    const r = await callRow({ row: toRow(g), create: true, resolved: { lat: p.lat, lng: p.lng, address: p.address, place: p.place }, generated: true, lockTitle: g.lockTitle, timeZone, batchId });
+    if (r.ok && r.gigId) made.push(r.gigId);
+  }
+  if (made.length) await simApi.addGigs(sim.id, made);
+  return made;
+}
+
+// ── One tick ─────────────────────────────────────────────────────────────────
+
+/**
+ * One change of a running simulation: some gigs go (as if taken) or new ones
+ * come, a random number between changeMin and changeMax, keeping near the
+ * target: above it gigs mostly go, far below it gigs come.
+ */
+export async function tick(sim: Simulation): Promise<string> {
+  const live = await simApi.gigs(sim.id);
+  const count = live.filter(isLive).length;
+  const { target, changeMin, changeMax } = sim.settings;
+  const k = rnd(changeMin, changeMax);
+  const goChance = count >= target ? 0.85 : count <= target * 0.5 ? 0.1 : 0.5;
+  let change = "";
+  if (Math.random() < goChance && count > 0) {
+    const n = await removeGigs(sim, live, Math.min(k, count));
+    change = n ? `-${n}` : "";
+  }
+  if (!change) {
+    const room = Math.max(0, Math.ceil(target * 1.1) - count);
+    const n = room ? (await addGigs(sim, live, Math.min(k, room))).length : 0;
+    change = n ? `+${n}` : "±0";
+  }
+  await simApi.update(sim.id, { tick: true, lastChange: change });
+  return change;
+}

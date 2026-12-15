@@ -23,6 +23,7 @@ import { AREA_WORD, GEN_COUNTRIES, areasOf, placeInArea, type GenCountry } from 
 import { distanceM, generateGigs, minPay, takenKey, usableSkills, type GenGig, type GenHost } from "@/lib/genGigs";
 import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import { callRow } from "./bulkUi";
+import { hostsFromFound, toRow } from "./genHosts";
 import { RECOMMENDED_GAP_M, inPolygon, polygonBounds, polygonKm2, recommendedGigs, useMapArea, type MapPin } from "./mapArea";
 import { HAS_GOOGLE_KEY, osmAddressesAt, osmAreaBounds, osmStreetPlaces } from "./osmFallback";
 
@@ -106,17 +107,6 @@ function randomPointIn(b: Bounds) {
   const lng = b.west + Math.random() * (east - b.west);
   return { lat: b.south + Math.random() * (b.north - b.south), lng: lng > 180 ? lng - 360 : lng };
 }
-function toRow(g: GenGig): BulkGigRow {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const d = g.scheduledAt != null ? new Date(g.scheduledAt) : null;
-  return {
-    host: g.hostId, title: g.title, description: g.description, skill: g.skill, experience: g.experience,
-    payType: g.payType, amount: String(g.amount), workers: String(g.workers), hours: String(g.hours),
-    scheduledAt: d ? d.toISOString() : "",
-    scheduleText: d ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` : "Flexible",
-    address: g.address, lat: String(g.lat), lng: String(g.lng), pictures: "",
-  };
-}
 
 export default function GenerateGigs({ found, skills }: { found: HostGigsResult | null; skills: string[] | null }) {
   const { user } = useAuth();
@@ -163,27 +153,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
   useEffect(() => () => { for (const list of photos.values()) for (const p of list) URL.revokeObjectURL(p.url); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The chosen hosts, with their gig locations, currency and open gigs' title + day. */
-  const hosts: GenHost[] = useMemo(() => (found?.hosts ?? []).flatMap((h) => {
-    if (!h.host) return [];
-    const own = (found?.gigs ?? []).filter((g) => g.hostId === h.host!.id);
-    const spots = new Map<string, { address: string; lat: number; lng: number }>();
-    for (const g of own) if (g.lat != null && g.lng != null && g.address) spots.set(`${g.lat},${g.lng}`, { address: g.address, lat: g.lat, lng: g.lng });
-    const php = own.filter((g) => g.currencyCode === "PHP").length;
-    // The host's country: their profile, else where most of their gigs are.
-    const tally = new Map<string, number>();
-    for (const g of own) if (g.countryCode) tally.set(g.countryCode, (tally.get(g.countryCode) ?? 0) + 1);
-    // …else by currency: PHP gigs are Philippine, USD gigs are in the US.
-    const countryCode = h.host.countryCode || [...tally].sort((a, b) => b[1] - a[1])[0]?.[0] || (!own.length || php * 2 >= own.length ? "PH" : "US");
-    return [{
-      id: h.host.id, email: h.host.email, name: h.host.name, countryCode,
-      // Same rule as the server: Philippine gigs pay in PHP, others in USD.
-      currencyCode: countryCode === "PH" ? "PHP" : "USD",
-      spots: [...spots.values()],
-      taken: new Set(own.map((g) => takenKey(g.title))),
-      // Unverified: what one gig may still pay (no exchange rate → can't post at all).
-      ...(h.unverified ? { maxPay: h.unverified.left[countryCode === "PH" ? "PHP" : "USD"] ?? 0 } : {}),
-    }];
-  }), [found]);
+  const hosts: GenHost[] = useMemo(() => hostsFromFound(found), [found]);
   const inCountry = (c: Country) => hosts.filter((h) => h.countryCode === c).length;
   // Hosts post only in their own country, so the country picks the hosts; the area picks where.
   const located = hosts.filter((h) => h.countryCode === country);
@@ -375,6 +345,8 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const list = [...toPost];
     let posted = 0, failed = 0, dups = 0;
+    const postedIds: string[] = [];
+    const postedPlaces: { city?: string; province?: string; region?: string }[] = [];
     try {
       // 1. Look up each place once (with the first gig there, which also checks it).
       const places = new Map<string, ResolvedLocation | string[]>();
@@ -411,7 +383,12 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
             if (r.url && r.path) { urls.push(r.url); uploaded.push(r.path); }
           }
           const r = await callRow({ row: toRow(g), create: true, resolved: place, generated: true, lockTitle: g.lockTitle, timeZone, batchId, images: urls });
-          if (r.ok && r.gigId) { posted++; setSt(g.id, { state: "posted", gigId: r.gigId }); return; }
+          if (r.ok && r.gigId) {
+            posted++; postedIds.push(r.gigId);
+            postedPlaces.push({ city: g.place?.city, province: g.place?.province, region: g.place?.region });
+            setSt(g.id, { state: "posted", gigId: r.gigId });
+            return;
+          }
           await Promise.all(uploaded.map((path) => photoApi("DELETE", `path=${encodeURIComponent(path)}`).catch(() => {})));
           if (r.duplicate) { dups++; setSt(g.id, { state: "duplicate", message: r.errors?.[0] ?? "Already posted." }); }
           else { failed++; setSt(g.id, { state: "failed", errors: r.errors?.length ? r.errors : ["Posting failed."] }); }
@@ -435,6 +412,8 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
       setBusy("");
     }
 
+    // The map page keeps posted gigs in a gig simulation (a new one, or the one open).
+    if (postedIds.length) mapCtx?.posted$.emit(postedIds, postedPlaces);
     if (user && posted) {
       await writeLog({
         actorId: user.uid, actorName: user.displayName ?? user.email ?? "Admin", actorEmail: user.email ?? undefined, module: "gig_management",

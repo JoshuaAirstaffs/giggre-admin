@@ -10,6 +10,7 @@ import AdminLayout from "@/components/layout/AdminLayout";
 import { useAuthGuard } from "@/hooks/useAuthGuard";
 import GigWorkbook from "./GigWorkbook";
 import BulkMap from "./BulkMap";
+import SimCards from "./SimCards";
 import { MapAreaProvider } from "./mapArea";
 import { BulkStyles } from "./bulkUi";
 
@@ -41,6 +42,7 @@ export default function BulkGigsPage() {
       <MapAreaProvider>
         <div className="bg-shell">
           <BulkMap />
+          <SimCards />
           {!panel && (
             <button type="button" className="bg-fab" onClick={() => setPanel(true)} aria-label="Create gig simulation">
               <Sparkles size={16} /> Create gig simulation

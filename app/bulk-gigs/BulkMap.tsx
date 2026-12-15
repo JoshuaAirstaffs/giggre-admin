@@ -165,11 +165,14 @@ export default function BulkMap() {
   // The batch's pins, plus posted gigs from earlier batches (the batch's own status wins).
   const batch = ctx?.pins;
   const posted = ctx?.posted;
+  const simPins = ctx?.simPins;
   const pins = useMemo(() => {
     const m = new globalThis.Map<string, MapPin>(posted);
+    // The open simulation's live gigs (one pin per gig, even if also posted just now).
+    for (const p of simPins ?? []) { if (![...m.values()].some((x) => x.gigId === p.gigId)) m.set(p.id, p); }
     for (const p of batch ?? []) m.set(p.id, p);
     return [...m.values()];
-  }, [batch, posted]);
+  }, [batch, posted, simPins]);
   const counts = useMemo(() => {
     const c: Partial<Record<PinState, number>> = {};
     for (const p of pins) c[p.state] = (c[p.state] ?? 0) + 1;
@@ -185,6 +188,9 @@ export default function BulkMap() {
   const placeArea = (a: LatLng[]) => {
     const c = countryAt(areaCenter(a));
     if (!c) { setOutside(true); return; }
+    // An open simulation keeps its country.
+    const sim = ctx?.activeSimId;
+    if (sim && c !== ctx?.country) { setOutside(true); return; }
     setOutside(false);
     if (c !== ctx?.country) ctx?.setCountry(c);
     setArea(a);
@@ -271,7 +277,7 @@ export default function BulkMap() {
             <button key={c} type="button" className="bm-link" style={{ marginTop: 0 }} onClick={() => setJump((j) => ({ country: c, n: j.n + 1 }))}>{GEN_COUNTRIES[c]}</button>
           ))}
         </div>
-        {outside && <p className="bm-note" style={{ color: "var(--red)" }}>Gigs can only be made in the Philippines or the United States. Draw the area there.</p>}
+        {outside && <p className="bm-note" style={{ color: "var(--red)" }}>{ctx.activeSimId ? `This simulation stays in ${GEN_COUNTRIES[country]}: draw the area there.` : "Gigs can only be made in the Philippines or the United States. Draw the area there."}</p>}
 
         {drawing && mode === "circle" ? (
           <>
