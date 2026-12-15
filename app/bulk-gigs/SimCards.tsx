@@ -298,8 +298,8 @@ export default function SimCards() {
                     <span className="nm">{s.name}</span>
                     {b ? <Loader2 size={12} className="wb-spin" /> : <span className="ct"><b style={{ color: "var(--text-primary)" }}>{count ?? "…"}</b>/{s.settings.target}</span>}
                     {s.running
-                      ? <button type="button" className="sc-btn icon" title="Pause" disabled={!!b} onClick={(e) => { e.stopPropagation(); setRunning(s, false); }}><Pause size={12} /></button>
-                      : <button type="button" className="sc-btn icon go" title="Run" disabled={!!b} onClick={(e) => { e.stopPropagation(); setRunning(s, true); }}><Play size={12} /></button>}
+                      ? <button type="button" className="sc-btn" title="Pause" disabled={!!b} onClick={(e) => { e.stopPropagation(); setRunning(s, false); }}><Pause size={12} /> Pause</button>
+                      : <button type="button" className="sc-btn go" title="Run" disabled={!!b} onClick={(e) => { e.stopPropagation(); setRunning(s, true); }}><Play size={12} /> Run</button>}
                   </div>
                   {isOpen && (
                     <div className="sc-body">
