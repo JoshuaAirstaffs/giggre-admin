@@ -6,10 +6,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { APIProvider, AdvancedMarker, ColorScheme, Map, useMap } from "@vis.gl/react-google-maps";
-import { Check, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
+import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
-import { polygonKm2, useMapArea, type LatLng } from "./mapArea";
+import { MAX_HANDLES, circleToPolygon, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
+import { distanceM } from "@/lib/genGigs";
 import OsmMap from "./OsmMap";
 
 const API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? "";
@@ -33,23 +34,53 @@ function CountryView({ country }: { country: GenCountry }) {
 }
 
 /** Drawing (click to add corners) and the finished, editable area. */
-function AreaLayer({ drawing, draft, onAddPoint }: { drawing: boolean; draft: LatLng[]; onAddPoint: (p: LatLng) => void }) {
+type CirclePhase = "start" | "move" | "end";
+
+function AreaLayer({ drawing, mode, draft, onAddPoint, circle, onCircle }: {
+  drawing: boolean; mode: DrawMode; draft: LatLng[]; onAddPoint: (p: LatLng) => void;
+  circle: CircleDraft | null; onCircle: (phase: CirclePhase, p: LatLng) => void;
+}) {
   const map = useMap();
   const ctx = useMapArea();
   const area = ctx?.area ?? null;
   const setArea = ctx?.setArea;
   const lineRef = useRef<google.maps.Polyline | null>(null);
+  const circleRef = useRef<google.maps.Circle | null>(null);
+  const onCircleRef = useRef(onCircle);
+  onCircleRef.current = onCircle;
   const polyRef = useRef<google.maps.Polygon | null>(null);
+
+  // Circle: press for the centre, drag for the size, release to finish.
+  useEffect(() => {
+    if (!map || !drawing || mode !== "circle") return;
+    map.setOptions({ draggable: false, draggableCursor: "crosshair" });
+    let down = false;
+    const at = (e: google.maps.MapMouseEvent) => ({ lat: e.latLng!.lat(), lng: e.latLng!.lng() });
+    const ls = [
+      map.addListener("mousedown", (e: google.maps.MapMouseEvent) => { if (e.latLng) { down = true; onCircleRef.current("start", at(e)); } }),
+      map.addListener("mousemove", (e: google.maps.MapMouseEvent) => { if (down && e.latLng) onCircleRef.current("move", at(e)); }),
+      map.addListener("mouseup", (e: google.maps.MapMouseEvent) => { if (down && e.latLng) { down = false; onCircleRef.current("end", at(e)); } }),
+    ];
+    return () => { ls.forEach((l) => l.remove()); map.setOptions({ draggable: true, draggableCursor: null }); };
+  }, [map, drawing, mode]);
+
+  // The circle being dragged out.
+  useEffect(() => {
+    if (!map) return;
+    if (!circleRef.current) circleRef.current = new google.maps.Circle({ strokeColor: AREA_COLOR, strokeWeight: 2, fillColor: AREA_COLOR, fillOpacity: 0.12, clickable: false });
+    if (circle) { circleRef.current.setCenter(circle.center); circleRef.current.setRadius(circle.radiusM); }
+    circleRef.current.setMap(drawing && circle ? map : null);
+  }, [map, drawing, circle]);
 
   // Clicks add corners while drawing.
   useEffect(() => {
-    if (!map || !drawing) return;
+    if (!map || !drawing || mode !== "corners") return;
     map.setOptions({ draggableCursor: "crosshair" });
     const l = map.addListener("click", (e: google.maps.MapMouseEvent) => {
       if (e.latLng) onAddPoint({ lat: e.latLng.lat(), lng: e.latLng.lng() });
     });
     return () => { l.remove(); map.setOptions({ draggableCursor: null }); };
-  }, [map, drawing, onAddPoint]);
+  }, [map, drawing, mode, onAddPoint]);
 
   // The outline being drawn.
   useEffect(() => {
@@ -66,7 +97,7 @@ function AreaLayer({ drawing, draft, onAddPoint }: { drawing: boolean; draft: La
     polyRef.current = null;
     if (!area) return;
     const poly = new google.maps.Polygon({
-      paths: area, editable: true, clickable: false,
+      paths: area, editable: area.length <= MAX_HANDLES, clickable: false,
       strokeColor: AREA_COLOR, strokeWeight: 2, fillColor: AREA_COLOR, fillOpacity: 0.12, map,
     });
     polyRef.current = poly;
@@ -78,7 +109,7 @@ function AreaLayer({ drawing, draft, onAddPoint }: { drawing: boolean; draft: La
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, JSON.stringify(area)]);
 
-  useEffect(() => () => { lineRef.current?.setMap(null); polyRef.current?.setMap(null); }, []);
+  useEffect(() => () => { lineRef.current?.setMap(null); polyRef.current?.setMap(null); circleRef.current?.setMap(null); }, []);
   return null;
 }
 
@@ -87,15 +118,30 @@ export default function BulkMap() {
   const ctx = useMapArea();
   const [drawing, setDrawing] = useState(false);
   const [draft, setDraft] = useState<LatLng[]>([]);
+  const [mode, setMode] = useState<DrawMode>("circle");
+  const [circle, setCircle] = useState<CircleDraft | null>(null);
   const addPoint = useRef((p: LatLng) => setDraft((d) => [...d, p])).current;
   const gigs = ctx?.gigs;
   const pins = useMemo(() => (gigs ?? []).filter((g) => g.lat || g.lng), [gigs]);
   if (!ctx) return null;
   const { country, setCountry, area, setArea } = ctx;
 
-  const startDraw = () => { setDraft([]); setDrawing(true); };
+  const startDraw = (m: DrawMode) => { setMode(m); setDraft([]); setCircle(null); setDrawing(true); };
   const finish = () => { if (draft.length >= 3) setArea(draft); setDrawing(false); setDraft([]); };
-  const cancel = () => { setDrawing(false); setDraft([]); };
+  const cancel = () => { setDrawing(false); setDraft([]); setCircle(null); };
+  // Circle: press = centre, drag = size, release = done (a tiny drag is ignored).
+  const onCircle = (phase: CirclePhase, p: LatLng) => {
+    if (phase === "start") { setCircle({ center: p, radiusM: 0 }); return; }
+    setCircle((c) => {
+      if (!c) return c;
+      const radiusM = distanceM(c.center, p);
+      if (phase === "end") {
+        if (radiusM >= 50) { setArea(circleToPolygon(c.center, radiusM)); setDrawing(false); return null; }
+        return null;
+      }
+      return { ...c, radiusM };
+    });
+  };
 
   return (
     <div className="bm-wrap">
@@ -130,7 +176,7 @@ export default function BulkMap() {
             style={{ width: "100%", height: "100%" }}
           >
             <CountryView country={country} />
-            <AreaLayer drawing={drawing} draft={draft} onAddPoint={addPoint} />
+            <AreaLayer drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} />
             {pins.map((g) => (
               <AdvancedMarker key={g.id} position={{ lat: g.lat, lng: g.lng }} title={`${g.title} · ${g.hostName || g.hostEmail}`}>
                 <div className="bm-pin" style={{ background: g.lang === "tl" ? "#16a34a" : "#2563eb" }} />
@@ -140,7 +186,7 @@ export default function BulkMap() {
         </APIProvider>
       ) : (
         // No Google key (local testing): OpenStreetMap instead, same tools.
-        <OsmMap view={VIEW[country]} drawing={drawing} draft={draft} onAddPoint={addPoint} area={area} setArea={setArea} pins={pins} />
+        <OsmMap view={VIEW[country]} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={pins} />
       )}
 
       <div className="bm-card bm-tools">
@@ -153,7 +199,15 @@ export default function BulkMap() {
           ))}
         </div>
 
-        {drawing ? (
+        {drawing && mode === "circle" ? (
+          <>
+            <p className="bm-note"><MousePointerClick size={12} style={{ verticalAlign: -2 }} /> Press on the map for the centre and drag out the size, then let go.
+              {circle && circle.radiusM > 0 && <> Radius {circle.radiusM >= 1000 ? `${(circle.radiusM / 1000).toFixed(1)} km` : `${Math.round(circle.radiusM)} m`}.</>}</p>
+            <div className="bm-row">
+              <button type="button" className="bm-btn" onClick={cancel}><X size={13} /> Cancel</button>
+            </div>
+          </>
+        ) : drawing ? (
           <>
             <p className="bm-note"><MousePointerClick size={12} style={{ verticalAlign: -2 }} /> Click on the map to add corners ({draft.length} so far, at least 3).</p>
             <div className="bm-row">
@@ -165,15 +219,14 @@ export default function BulkMap() {
         ) : (
           <>
             <div className="bm-row">
-              <button type="button" className="bm-btn primary" onClick={startDraw}>
-                <Pentagon size={13} /> {area ? "Redraw area" : "Draw area"}
-              </button>
+              <button type="button" className="bm-btn primary" onClick={() => startDraw("circle")}><CircleIcon size={13} /> Circle</button>
+              <button type="button" className="bm-btn primary" onClick={() => startDraw("corners")}><Pentagon size={13} /> Draw</button>
               {area && <button type="button" className="bm-btn" onClick={() => setArea(null)}><Trash2 size={13} /> Clear</button>}
             </div>
             <p className="bm-note">
               {area
-                ? <>Generated gigs go only inside the blue area (~{Math.round(polygonKm2(area)).toLocaleString()} km²). Drag a corner to adjust.</>
-                : <>Draw an area to put generated gigs only there. Without one, the province / state in the Generate panel is used.</>}
+                ? <>Generated gigs go only inside the blue area (~{polygonKm2(area) < 10 ? polygonKm2(area).toFixed(1) : Math.round(polygonKm2(area)).toLocaleString()} km²). {area.length <= MAX_HANDLES ? "Drag a corner to adjust." : "Make a new circle to change it."}</>
+                : <><b>Circle</b>: press and drag on the map. <b>Draw</b>: click the corners. Gigs then go only inside it. Without one, the province / state in the Generate panel is used.</>}
             </p>
           </>
         )}

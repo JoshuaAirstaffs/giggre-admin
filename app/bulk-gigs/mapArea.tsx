@@ -59,3 +59,19 @@ export function polygonKm2(poly: LatLng[]): number {
   for (let i = 0, j = xy.length - 1; i < xy.length; j = i++) a += xy[j][0] * xy[i][1] - xy[i][0] * xy[j][1];
   return Math.abs(a) / 2;
 }
+
+/** A circle as a polygon (so everything that takes an area takes it). */
+export function circleToPolygon(c: LatLng, radiusM: number, n = 64): LatLng[] {
+  const out: LatLng[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * 2 * Math.PI;
+    out.push({ lat: c.lat + (radiusM * Math.cos(a)) / 111_320, lng: c.lng + (radiusM * Math.sin(a)) / (111_320 * Math.cos((c.lat * Math.PI) / 180)) });
+  }
+  return out;
+}
+
+/** Areas with more corners than this are circles: no corner handles, redraw to change. */
+export const MAX_HANDLES = 24;
+
+export interface CircleDraft { center: LatLng; radiusM: number }
+export type DrawMode = "corners" | "circle";
