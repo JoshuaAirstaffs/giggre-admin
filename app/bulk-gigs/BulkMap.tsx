@@ -9,7 +9,7 @@ import { APIProvider, AdvancedMarker, ColorScheme, Map, useMap } from "@vis.gl/r
 import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
-import { MAX_HANDLES, PIN_LOOK, circleToPolygon, inPolygon, pinText, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState } from "./mapArea";
+import { MAX_HANDLES, PIN_LOOK, circleToPolygon, inPolygon, recommendedGigs, pinText, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState } from "./mapArea";
 import { distanceM } from "@/lib/genGigs";
 import OsmMap from "./OsmMap";
 import { useOnlineUsers } from "./onlineWorkers";
@@ -253,7 +253,7 @@ export default function BulkMap() {
             </div>
             <p className="bm-note">
               {area
-                ? <>Generated gigs go only inside the blue area (~{polygonKm2(area) < 10 ? polygonKm2(area).toFixed(1) : Math.round(polygonKm2(area)).toLocaleString()} km²). {area.length <= MAX_HANDLES ? "Drag a corner to adjust." : "Make a new circle to change it."}</>
+                ? <>Generated gigs go only inside the blue area (~{polygonKm2(area) < 10 ? polygonKm2(area).toFixed(1) : Math.round(polygonKm2(area)).toLocaleString()} km²). Recommended: <b>~{recommendedGigs(polygonKm2(area)).toLocaleString()} gigs</b>. {area.length <= MAX_HANDLES ? "Drag a corner to adjust." : "Make a new circle to change it."}</>
                 : <><b>Circle</b>: press and drag on the map. <b>Draw</b>: click the corners. Gigs then go only inside it. Without one, the province / state in the Generate panel is used.</>}
             </p>
           </>

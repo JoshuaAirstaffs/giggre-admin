@@ -83,6 +83,20 @@ export function polygonKm2(poly: LatLng[]): number {
   return Math.abs(a) / 2;
 }
 
+/** Gigs spaced this far apart read as natural for a neighbourhood: the recommended count uses it. */
+export const RECOMMENDED_GAP_M = 250;
+/** Hard limit per batch (same as the Generate panel). */
+export const MAX_GIGS = 1000;
+
+/**
+ * Recommended number of gigs for an area: what fits about RECOMMENDED_GAP_M
+ * apart, counting that only part of an area is streets (parks, water, fields).
+ */
+export function recommendedGigs(km2: number): number {
+  const perKm2 = 1e6 / (0.866 * RECOMMENDED_GAP_M * RECOMMENDED_GAP_M); // hexagonal packing
+  return Math.max(1, Math.min(MAX_GIGS, Math.round(km2 * perKm2 * 0.5)));
+}
+
 /** A circle as a polygon (so everything that takes an area takes it). */
 export function circleToPolygon(c: LatLng, radiusM: number, n = 64): LatLng[] {
   const out: LatLng[] = [];

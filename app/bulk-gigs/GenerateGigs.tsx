@@ -23,7 +23,7 @@ import { AREA_WORD, GEN_COUNTRIES, areasOf, placeInArea, type GenCountry } from 
 import { distanceM, generateGigs, minPay, takenKey, usableSkills, type GenGig, type GenHost } from "@/lib/genGigs";
 import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import { callRow } from "./bulkUi";
-import { inPolygon, polygonBounds, polygonKm2, useMapArea, type MapPin } from "./mapArea";
+import { RECOMMENDED_GAP_M, inPolygon, polygonBounds, polygonKm2, recommendedGigs, useMapArea, type MapPin } from "./mapArea";
 import { HAS_GOOGLE_KEY, osmAddressesAt, osmAreaBounds, osmStreetPlaces } from "./osmFallback";
 
 const MAX_GEN = 1000;
@@ -120,7 +120,8 @@ function toRow(g: GenGig): BulkGigRow {
 
 export default function GenerateGigs({ found, skills }: { found: HostGigsResult | null; skills: string[] | null }) {
   const { user } = useAuth();
-  const [count, setCount] = useState(100);
+  // No default: the drawn area fills in a recommended number, which the admin can change.
+  const [count, setCount] = useState<number | null>(null);
   const [flexiblePct, setFlexiblePct] = useState(30);
   /** Philippine gigs: share written in Tagalog. */
   const [tagalogPct, setTagalogPct] = useState(80);
@@ -135,6 +136,9 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
   // Keep the province / state valid when the map switches country.
   useEffect(() => { if (!areasOf(country).includes(area)) setArea(areasOf(country)[0]); }, [country]); // eslint-disable-line react-hooks/exhaustive-deps
   const [gigs, setGigs] = useState<GenGig[]>([]);
+  const recommended = drawn ? recommendedGigs(polygonKm2(drawn)) : null;
+  // A new or changed area puts its recommended number in the box.
+  useEffect(() => { if (recommended != null) setCount(recommended); }, [recommended]);
 
   const [status, setStatus] = useState<Map<string, St>>(new Map());
   const [photos, setPhotos] = useState<Map<string, Photo[]>>(new Map());
@@ -221,6 +225,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
     if (busy) return;
     stopRef.current = false;
     try {
+      if (!count) throw new Error("Enter how many gigs to make.");
       let list = generateGigs(Math.min(MAX_GEN, Math.max(1, count)), located, skills ?? [], { flexiblePct, daysAhead, tagalogPct: country === "PH" ? tagalogPct : 0 });
 
       // Real places: each gig gets a random real street address in the
@@ -313,7 +318,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
       setStatus(new Map(list.map((g) => [g.id, { state: "ready" }])));
       setOpen(new Set());
       setShowAll(new Set());
-      if (made < count) toast.warning(`Only ${plural(made, "gig")} made`, `Each host gets a title only once (no duplicates), and the chosen hosts ran out of titles. Choose more hosts in ${COUNTRIES[country]} for more gigs.`);
+      if (made < (count ?? 0)) toast.warning(`Only ${plural(made, "gig")} made`, `Each host gets a title only once (no duplicates), and the chosen hosts ran out of titles. Choose more hosts in ${COUNTRIES[country]} for more gigs.`);
     } catch (e: any) {
       toast.error("Couldn't generate gigs", e.message);
     } finally {
@@ -494,10 +499,18 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
             )}
           </div>
           <div className="gg-row">
-            <label>Gigs <input type="number" min={1} max={MAX_GEN} value={count} disabled={!!busy}
-              onChange={(e) => setCount(Math.min(MAX_GEN, Math.max(1, Math.round(Number(e.target.value) || 1))))} /></label>
+            <label>Gigs <input type="number" min={1} max={MAX_GEN} value={count ?? ""} placeholder={drawn ? "" : "How many?"} disabled={!!busy}
+              onChange={(e) => setCount(e.target.value === "" ? null : Math.min(MAX_GEN, Math.max(1, Math.round(Number(e.target.value) || 1))))} /></label>
             <span>for {plural(located.length, "host")} · {plural(usable.length, "skill")}</span>
-            <Button variant={gigs.length ? "secondary" : "primary"} size="sm" icon={gigs.length ? Shuffle : Sparkles} disabled={!ready || !!busy} onClick={generate}>
+            {recommended != null && (
+              <span className="wb-note" style={{ flexBasis: "100%" }}>
+                Recommended for the drawn area: <b>{plural(recommended, "gig")}</b> (about {RECOMMENDED_GAP_M} m apart).
+                {count != null && count !== recommended && <> <button type="button" className="dh-link" onClick={() => setCount(recommended)}>Use {recommended}</button></>}
+                {count != null && count > recommended && <> More than that is fine: they're placed closer together.</>}
+              </span>
+            )}
+            {recommended == null && !count && <span className="wb-note" style={{ flexBasis: "100%" }}>Draw a circle or an area on the map for a recommended number, or type one.</span>}
+            <Button variant={gigs.length ? "secondary" : "primary"} size="sm" icon={gigs.length ? Shuffle : Sparkles} disabled={!ready || !!busy || !count} onClick={generate}>
               {gigs.length ? "Generate again" : "Generate"}
             </Button>
             {busy && !gigs.length && <><Button variant="ghost" size="sm" onClick={() => { stopRef.current = true; }}>Stop</Button><span className="wb-note">{busy}</span></>}
