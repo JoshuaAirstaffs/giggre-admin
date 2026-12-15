@@ -22,14 +22,16 @@ interface Props {
   area: LatLng[] | null;
   setArea: (a: LatLng[] | null) => void;
   pins: MapPin[];
+  users: { id: string; name: string; email: string; lat: number; lng: number }[];
+  userColor: string;
 }
 
-export default function OsmMap({ view, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins }: Props) {
+export default function OsmMap({ view, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, users, userColor }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [L, setL] = useState<any>(null);
   const [error, setError] = useState("");
   const mapRef = useRef<any>(null);
-  const layers = useRef<{ draft?: any; area?: any; pins?: any; circle?: any }>({});
+  const layers = useRef<{ draft?: any; area?: any; pins?: any; circle?: any; users?: any }>({});
   const circleRef = useRef(onCircle);
   circleRef.current = onCircle;
   const modeRef = useRef(mode);
@@ -118,6 +120,18 @@ export default function OsmMap({ view, drawing, mode, draft, onAddPoint, circle,
     });
     layers.current.area = L.layerGroup([poly, ...corners]).addTo(map);
   }, [L, JSON.stringify(area)]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Online users (under the gig pins).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !L) return;
+    layers.current.users?.remove();
+    layers.current.users = L.layerGroup(users.map((u) =>
+      L.circleMarker([u.lat, u.lng], { radius: 4, weight: 1, color: "#fff", fillColor: userColor, fillOpacity: 0.9 })
+        .bindTooltip(`Online: ${u.name || u.email}`),
+    )).addTo(map);
+    layers.current.pins?.bringToFront?.();
+  }, [L, users, userColor]);
 
   // Generated gigs.
   useEffect(() => {

@@ -9,9 +9,12 @@ import { APIProvider, AdvancedMarker, ColorScheme, Map, useMap } from "@vis.gl/r
 import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
-import { MAX_HANDLES, PIN_LOOK, circleToPolygon, pinText, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState } from "./mapArea";
+import { MAX_HANDLES, PIN_LOOK, circleToPolygon, inPolygon, pinText, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState } from "./mapArea";
 import { distanceM } from "@/lib/genGigs";
 import OsmMap from "./OsmMap";
+import { useOnlineUsers } from "./onlineWorkers";
+
+const USER_COLOR = "#7c3aed";
 
 const API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? "";
 const MAP_ID = process.env.NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID || "DEMO_MAP_ID";
@@ -120,6 +123,11 @@ export default function BulkMap() {
   const [draft, setDraft] = useState<LatLng[]>([]);
   const [mode, setMode] = useState<DrawMode>("circle");
   const [circle, setCircle] = useState<CircleDraft | null>(null);
+  // Online app users (read-only, off by default).
+  const [showUsers, setShowUsers] = useState(false);
+  const online = useOnlineUsers(showUsers);
+  const areaNow = ctx?.area ?? null;
+  const usersInArea = useMemo(() => (areaNow ? online.users.filter((u) => inPolygon(u, areaNow)).length : null), [online.users, areaNow]);
   const addPoint = useRef((p: LatLng) => setDraft((d) => [...d, p])).current;
   // The batch's pins, plus posted gigs from earlier batches (the batch's own status wins).
   const batch = ctx?.pins;
@@ -192,6 +200,11 @@ export default function BulkMap() {
           >
             <CountryView country={country} />
             <AreaLayer drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} />
+            {online.users.map((u) => (
+              <AdvancedMarker key={`u_${u.id}`} position={{ lat: u.lat, lng: u.lng }} title={`Online: ${u.name || u.email}`} zIndex={0}>
+                <div className="bm-pin" style={{ background: USER_COLOR, borderRadius: 3 }} />
+              </AdvancedMarker>
+            ))}
             {pins.map((g) => (
               <AdvancedMarker key={g.id} position={{ lat: g.lat, lng: g.lng }} title={pinText(g)} zIndex={g.state === "posted" ? 2 : 1}>
                 <div className="bm-pin" style={{ background: PIN_LOOK[g.state].color, width: g.state === "posted" ? 14 : 10, height: g.state === "posted" ? 14 : 10 }} />
@@ -201,7 +214,7 @@ export default function BulkMap() {
         </APIProvider>
       ) : (
         // No Google key (local testing): OpenStreetMap instead, same tools.
-        <OsmMap view={VIEW[country]} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={pins} />
+        <OsmMap view={VIEW[country]} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={pins} users={online.users} userColor={USER_COLOR} />
       )}
 
       <div className="bm-card bm-tools">
@@ -246,6 +259,18 @@ export default function BulkMap() {
           </>
         )}
         {!API_KEY && <p className="bm-note" style={{ color: "var(--amber, #d97706)" }}>Test map (OpenStreetMap): no Google Maps key here. With the key it's Google Maps.</p>}
+        <div className="bm-legend">
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+            <input type="checkbox" checked={showUsers} onChange={(e) => setShowUsers(e.target.checked)} />
+            <i style={{ background: USER_COLOR, borderRadius: 3 }} /> Show online users
+          </label>
+          {showUsers && (
+            <span>
+              {online.loading ? "Loading…" : online.error ? <span style={{ color: "var(--red)" }}>{online.error}</span>
+                : <>{online.users.length.toLocaleString()} online with a location{usersInArea != null && <> · <b>{usersInArea.toLocaleString()}</b> inside the area</>}</>}
+            </span>
+          )}
+        </div>
         {pins.length > 0 && (
           <div className="bm-legend">
             {(Object.keys(PIN_LOOK) as PinState[]).filter((s) => counts[s]).map((s) => (
