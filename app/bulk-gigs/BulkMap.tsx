@@ -127,7 +127,9 @@ function AreaLayer({ drawing, mode, draft, onAddPoint, circle, onCircle }: {
 }
 
 /** Every simulation's area as a dashed outline, its name on hover (the open one is drawn as the area). */
-function SimAreasLayer({ areas, skip, drawing }: { areas: SimArea[]; skip: string | null; drawing: boolean }) {
+function SimAreasLayer({ areas, skip, drawing, onPick }: { areas: SimArea[]; skip: string | null; drawing: boolean; onPick: (id: string) => void }) {
+  const pickRef = useRef(onPick);
+  pickRef.current = onPick;
   const map = useMap();
   useEffect(() => {
     if (!map) return;
@@ -138,6 +140,7 @@ function SimAreasLayer({ areas, skip, drawing }: { areas: SimArea[]; skip: strin
       const tip = new google.maps.InfoWindow({ content: a.name, disableAutoPan: true });
       fill.addListener("mouseover", () => { tip.setPosition(areaCenter(a.area)); tip.open({ map }); });
       fill.addListener("mouseout", () => tip.close());
+      fill.addListener("click", () => { tip.close(); pickRef.current(a.id); });
       return [fill, line, tip] as const;
     });
     return () => made.forEach((o) => (o instanceof google.maps.InfoWindow ? o.close() : o.setMap(null)));
@@ -359,7 +362,7 @@ export default function BulkMap() {
           >
             <CountryView jump={jump} />
             <FocusView pin={pins.find((p) => p.id === ctx.focus) ?? null} />
-            <SimAreasLayer areas={ctx.simAreas} skip={ctx.activeSimId} drawing={drawing} />
+            <SimAreasLayer areas={ctx.simAreas} skip={ctx.activeSimId} drawing={drawing} onPick={ctx.pickSim} />
             <AreaLayer drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} />
             {online.users.map((u) => (
               <AdvancedMarker key={`u_${u.id}`} position={{ lat: u.lat, lng: u.lng }} title={`Online: ${u.name || u.email}`} zIndex={0}>
@@ -376,7 +379,7 @@ export default function BulkMap() {
         </APIProvider>
       ) : (
         // No Google key (local testing): OpenStreetMap instead, same tools.
-        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={pins} simAreas={ctx.simAreas} skipArea={ctx.activeSimId} users={online.users} userColor={USER_COLOR} focus={ctx.focus} onPick={ctx.setFocus} />
+        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={pins} simAreas={ctx.simAreas} skipArea={ctx.activeSimId} onPickSim={ctx.pickSim} users={online.users} userColor={USER_COLOR} focus={ctx.focus} onPick={ctx.setFocus} />
       )}
 
       {slot ? createPortal(tools, slot) : tools}

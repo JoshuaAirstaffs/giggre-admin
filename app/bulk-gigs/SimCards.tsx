@@ -173,6 +173,22 @@ export default function SimCards() {
     return () => clearInterval(t);
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const openRef = useRef<((s: Simulation) => void) | null>(null);
+  // A simulation's area clicked on the map: open the sidebar, select it, and highlight its row.
+  const [lit, setLit] = useState<string | null>(null);
+  useEffect(() => {
+    const id = ctx?.pickedSim?.id;
+    const s = id ? sims?.find((x) => x.id === id) : null;
+    if (!s) return;
+    setSideOpen(true);
+    setFind("");
+    if (ctx?.activeSimId !== s.id) openRef.current?.(s);
+    setLit(s.id);
+    const t1 = setTimeout(() => document.getElementById(`sc-${s.id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 300);
+    const t2 = setTimeout(() => setLit((l) => (l === s.id ? null : l)), 1800);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+  }, [ctx?.pickedSim?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!ctx) return null;
 
   const open = (s: Simulation) => {
@@ -183,6 +199,7 @@ export default function SimCards() {
     if (s.hostIds.length) ctx.hostApi.use(s.hostIds);
     loadGigs(s.id).catch(() => {});
   };
+  openRef.current = open;
   const setRunning = async (s: Simulation, on: boolean) => {
     try { putSim(await simApi.update(s.id, { running: on })); } catch (e: any) { toast.error("Couldn't change the simulation", e.message); }
   };
@@ -250,6 +267,8 @@ export default function SimCards() {
         .sc-find input { flex: 1; min-width: 0; font: inherit; font-size: 12.5px; border: 0; outline: 0; background: transparent; color: var(--text-primary); }
         .sc-list { flex: 1; overflow-y: auto; padding: 0 8px 12px; display: flex; flex-direction: column; gap: 4px; }
         .sc-item { border: 1px solid transparent; border-radius: 10px; font-size: 12px; color: var(--text-secondary); }
+        .sc-item.lit { animation: sc-lit 1.8s ease-out; }
+        @keyframes sc-lit { 0%, 40% { box-shadow: 0 0 0 3px rgba(37,99,235,.45); } 100% { box-shadow: 0 0 0 0 rgba(37,99,235,0); } }
         .sc-item.on { border-color: var(--blue); background: var(--bg-elevated); }
         .sc-line { display: flex; align-items: center; gap: 8px; padding: 8px; cursor: pointer; border-radius: 10px; }
         .sc-item:not(.on) .sc-line:hover { background: var(--bg-elevated); }
@@ -294,7 +313,7 @@ export default function SimCards() {
               const isOpen = ctx.activeSimId === s.id;
               const next = s.running && s.lastTickAt ? Math.max(0, Math.round((s.lastTickAt + s.settings.everyMin * 60_000 - Date.now()) / 1000)) : null;
               return (
-                <div key={s.id} className={`sc-item${isOpen ? " on" : ""}`}>
+                <div key={s.id} id={`sc-${s.id}`} className={`sc-item${isOpen ? " on" : ""}${lit === s.id ? " lit" : ""}`}>
                   <div className="sc-line" onClick={() => open(s)} title={isOpen ? "Close it" : "Show it on the map"}>
                     <span className="sc-dot" style={{ background: s.running ? "#16a34a" : "#94a3b8" }} title={s.running ? "Running" : "Paused"} />
                     <Flag country={s.country} />

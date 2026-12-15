@@ -28,19 +28,23 @@ interface Props {
   /** Saved simulations' areas (dashed); `skipArea` is the open one, drawn as `area`. */
   simAreas: SimArea[];
   skipArea: string | null;
+  /** A simulation's area clicked. */
+  onPickSim: (id: string) => void;
   users: { id: string; name: string; email: string; lat: number; lng: number }[];
   userColor: string;
   focus: string | null;
   onPick: (id: string) => void;
 }
 
-export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, simAreas, skipArea, users, userColor, focus, onPick }: Props) {
+export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, simAreas, skipArea, onPickSim, users, userColor, focus, onPick }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [L, setL] = useState<any>(null);
   const [error, setError] = useState("");
   const mapRef = useRef<any>(null);
   const layers = useRef<{ draft?: any; area?: any; pins?: any; circle?: any; users?: any; sims?: any }>({});
   const markers = useRef<Map<string, any>>(new Map());
+  const pickSimRef = useRef(onPickSim);
+  pickSimRef.current = onPickSim;
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
   const circleRef = useRef(onCircle);
@@ -134,7 +138,7 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     layers.current.sims?.remove();
     layers.current.sims = L.layerGroup(simAreas.filter((a) => a.id !== skipArea).map((a) => {
       const poly = L.polygon(a.area.map((p) => [p.lat, p.lng]), { color: SIM_AREA_COLOR, weight: 2, dashArray: "6 6", fillOpacity: 0.06, interactive: !drawing });
-      return drawing ? poly : poly.bindTooltip(a.name, { sticky: true, direction: "top" });
+      return drawing ? poly : poly.bindTooltip(a.name, { sticky: true, direction: "top" }).on("click", () => pickSimRef.current(a.id));
     })).addTo(map);
   }, [L, simAreas, skipArea, drawing]);
 
