@@ -4,12 +4,13 @@
 // gigs go (click to add corners, drag a corner to adjust), and see the
 // generated gigs as pins. The Generate panel reads the area (mapArea.tsx).
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { APIProvider, AdvancedMarker, ColorScheme, Map, useMap } from "@vis.gl/react-google-maps";
 import { Check, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
 import { polygonKm2, useMapArea, type LatLng } from "./mapArea";
+import OsmMap from "./OsmMap";
 
 const API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? "";
 const MAP_ID = process.env.NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID || "DEMO_MAP_ID";
@@ -87,13 +88,14 @@ export default function BulkMap() {
   const [drawing, setDrawing] = useState(false);
   const [draft, setDraft] = useState<LatLng[]>([]);
   const addPoint = useRef((p: LatLng) => setDraft((d) => [...d, p])).current;
+  const gigs = ctx?.gigs;
+  const pins = useMemo(() => (gigs ?? []).filter((g) => g.lat || g.lng), [gigs]);
   if (!ctx) return null;
-  const { country, setCountry, area, setArea, gigs } = ctx;
+  const { country, setCountry, area, setArea } = ctx;
 
   const startDraw = () => { setDraft([]); setDrawing(true); };
   const finish = () => { if (draft.length >= 3) setArea(draft); setDrawing(false); setDraft([]); };
   const cancel = () => { setDrawing(false); setDraft([]); };
-  const pins = gigs.filter((g) => g.lat || g.lng);
 
   return (
     <div className="bm-wrap">
@@ -137,10 +139,8 @@ export default function BulkMap() {
           </Map>
         </APIProvider>
       ) : (
-        <div className="bm-nokey">
-          The map needs a Google Maps key (NEXT_PUBLIC_GOOGLE_MAPS_API_KEY in .env.local).<br />
-          Everything else still works from the settings panel.
-        </div>
+        // No Google key (local testing): OpenStreetMap instead, same tools.
+        <OsmMap view={VIEW[country]} drawing={drawing} draft={draft} onAddPoint={addPoint} area={area} setArea={setArea} pins={pins} />
       )}
 
       <div className="bm-card bm-tools">
@@ -165,7 +165,7 @@ export default function BulkMap() {
         ) : (
           <>
             <div className="bm-row">
-              <button type="button" className="bm-btn primary" disabled={!API_KEY} onClick={startDraw}>
+              <button type="button" className="bm-btn primary" onClick={startDraw}>
                 <Pentagon size={13} /> {area ? "Redraw area" : "Draw area"}
               </button>
               {area && <button type="button" className="bm-btn" onClick={() => setArea(null)}><Trash2 size={13} /> Clear</button>}
@@ -177,6 +177,7 @@ export default function BulkMap() {
             </p>
           </>
         )}
+        {!API_KEY && <p className="bm-note" style={{ color: "var(--amber, #d97706)" }}>Test map (OpenStreetMap): no Google Maps key here. With the key it's Google Maps.</p>}
         {pins.length > 0 && <p className="bm-note">{pins.length.toLocaleString()} generated gigs on the map.</p>}
       </div>
     </div>

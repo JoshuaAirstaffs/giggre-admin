@@ -24,6 +24,7 @@ import { distanceM, generateGigs, minPay, takenKey, usableSkills, type GenGig, t
 import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import { callRow } from "./bulkUi";
 import { inPolygon, polygonBounds, useMapArea } from "./mapArea";
+import { HAS_GOOGLE_KEY, osmAddressesAt, osmAreaBounds } from "./osmFallback";
 
 const MAX_GEN = 1000;
 /** Gigs posted at the same time (never two for one host at once). */
@@ -64,6 +65,7 @@ type Bounds = { south: number; west: number; north: number; east: number };
 
 /** A province's / state's bounding box, and the name Google gives it (api/admin/bulk-gigs/places). */
 async function areaBounds(country: Country, name: string): Promise<{ bounds: Bounds; name: string }> {
+  if (!HAS_GOOGLE_KEY) return osmAreaBounds(country, name); // local testing without a Google key
   const token = await auth.currentUser?.getIdToken();
   const res = await fetch("/api/admin/bulk-gigs/places", {
     method: "POST",
@@ -76,7 +78,8 @@ async function areaBounds(country: Country, name: string): Promise<{ bounds: Bou
 }
 
 /** Real street addresses at the given points, or null where there's none (api/admin/bulk-gigs/places). */
-async function addressesAt(points: { lat: number; lng: number }[]): Promise<(GenPlace | null)[]> {
+async function addressesAt(points: { lat: number; lng: number }[], stop?: () => boolean): Promise<(GenPlace | null)[]> {
+  if (!HAS_GOOGLE_KEY) return osmAddressesAt(points, undefined, stop); // local testing without a Google key
   const token = await auth.currentUser?.getIdToken();
   const res = await fetch("/api/admin/bulk-gigs/places", {
     method: "POST",
@@ -215,6 +218,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
   // ── Generate ─────────────────────────────────────────────────────────────
   const generate = async () => {
     if (busy) return;
+    stopRef.current = false;
     try {
       let list = generateGigs(Math.min(MAX_GEN, Math.max(1, count)), located, skills ?? [], { flexiblePct, daysAhead, tagalogPct: country === "PH" ? tagalogPct : 0 });
 
@@ -231,8 +235,8 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
       const pending = [...list];
       const budget = list.length * POINTS_PER_GIG + 200;
       let sent = 0, lookupFailed = false;
-      while (pending.length && sent < budget) {
-        const want = Math.min(60, Math.max(20, pending.length * 2));
+      while (pending.length && sent < budget && !stopRef.current) {
+        const want = HAS_GOOGLE_KEY ? Math.min(60, Math.max(20, pending.length * 2)) : Math.min(10, pending.length * 2);
         const points: { lat: number; lng: number }[] = [];
         for (let tries = 0; points.length < want && tries < want * 50; tries++) {
           // Most points near addresses already found (people live in towns, not
@@ -244,7 +248,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
         sent += points.length;
         setBusy(`Finding street addresses in ${where}: ${list.length - pending.length}/${list.length}…`);
         let found: (GenPlace | null)[] = [];
-        try { found = await addressesAt(points); } catch { lookupFailed = true; break; }
+        try { found = await addressesAt(points, () => stopRef.current); } catch { lookupFailed = true; break; }
         for (const p of found) {
           if (!pending.length) break;
           if (!p) continue;
@@ -443,6 +447,8 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
             <Button variant={gigs.length ? "secondary" : "primary"} size="sm" icon={gigs.length ? Shuffle : Sparkles} disabled={!ready || !!busy} onClick={generate}>
               {gigs.length ? "Generate again" : "Generate"}
             </Button>
+            {busy && !gigs.length && <><Button variant="ghost" size="sm" onClick={() => { stopRef.current = true; }}>Stop</Button><span className="wb-note">{busy}</span></>}
+            {!HAS_GOOGLE_KEY && !busy && <span className="wb-note">Test mode (OpenStreetMap): about 1 address per second, so try 5–20 gigs.</span>}
           </div>
           <div className="gg-row">
             <label>Flexible <input type="range" min={0} max={100} step={5} value={flexiblePct} disabled={!!busy}
