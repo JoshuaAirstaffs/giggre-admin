@@ -24,7 +24,7 @@ import { distanceM, generateGigs, minPay, takenKey, usableSkills, type GenGig, t
 import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import { callRow } from "./bulkUi";
 import { hostsFromFound, toRow } from "./genHosts";
-import { RECOMMENDED_GAP_M, SIM_SCHEDULE, inPolygon, polygonBounds, polygonKm2, recommendedGigs, useMapArea, type MapPin } from "./mapArea";
+import { RECOMMENDED_GAP_M, SIM_SCHEDULE, inPolygon, polygonBounds, polygonKm2, recommendedGigs, useMapArea, whenText, type MapPin } from "./mapArea";
 import { HAS_GOOGLE_KEY, osmAddressesAt, osmAreaBounds, osmStreetPlaces } from "./osmFallback";
 import { crowdOf, crowdedPoints, freeOf, onStreets } from "./crowd";
 import { middleOf, weatherAt, weatherFor } from "./weather";
@@ -337,6 +337,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
   // ── Map pins: the batch with each gig's status; posted ones stay on the map ──
   const pinOf = (g: GenGig, st?: St): MapPin => ({
     id: g.id, lat: g.lat, lng: g.lng, title: g.title, host: g.hostName || g.hostEmail, address: g.address,
+    pay: money(g), when: whenText(g.scheduledAt, mapCtx ? simZone(country) : undefined),
     state: st?.state ?? "ready",
     gigId: st?.state === "posted" ? st.gigId : undefined,
     note: st?.state === "failed" ? st.errors[0] : st?.state === "duplicate" ? st.message : undefined,

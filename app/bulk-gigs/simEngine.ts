@@ -55,7 +55,7 @@ async function postRow(body: object): Promise<{ ok?: boolean; gigId?: string; er
 }
 
 /** Minutes a time zone is ahead of UTC at `ms`. */
-function zoneOffsetMin(zone: string, ms: number): number {
+export function zoneOffsetMin(zone: string, ms: number): number {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
     .formatToParts(new Date(ms)).map((p) => [p.type, Number(p.value)]));
   return Math.round((Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - ms) / 60_000);

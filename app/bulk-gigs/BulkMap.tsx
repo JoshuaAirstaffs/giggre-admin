@@ -10,7 +10,7 @@ import { APIProvider, AdvancedMarker, ColorScheme, Map, useMap } from "@vis.gl/r
 import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
-import { PIN_LOOK, areaCenter, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, pinText, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
+import { PIN_LOOK, areaCenter, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
 import { distanceM } from "@/lib/genGigs";
 import OsmMap from "./OsmMap";
 import { useOnlineUsers } from "./onlineWorkers";
@@ -151,6 +151,29 @@ function SimAreasLayer({ areas, skip, drawing, onPick }: { areas: SimArea[]; ski
   return null;
 }
 
+/** A gig pin on the Google map: a card with the gig on hover, click to open it. */
+function PinMarker({ pin: g, focused, hovered, onHover, onPick }: {
+  pin: MapPin; focused: boolean; hovered: boolean; onHover: (id: string | null) => void; onPick: (p: MapPin) => void;
+}) {
+  return (
+    <AdvancedMarker position={{ lat: g.lat, lng: g.lng }} zIndex={hovered ? 20 : focused ? 10 : g.state === "posted" ? 2 : 1} onClick={() => onPick(g)}>
+      <div className="bm-pinwrap" onMouseEnter={() => onHover(g.id)} onMouseLeave={() => onHover(null)}>
+        <div className={[focused ? "bm-focus" : "", g.flash ? `bm-glow-${g.flash}` : ""].join(" ")} dangerouslySetInnerHTML={{ __html: pinSvg(g.flash === "gone" ? "#dc2626" : PIN_LOOK[g.state].color, focused) }} />
+        {hovered && (
+          <div className="bm-hover">
+            <b>{g.title}</b>
+            {(g.pay || g.when) && <div><span className="pay">{g.pay}</span>{g.pay && g.when ? " · " : ""}{g.when}</div>}
+            <div>{g.host}</div>
+            <div>{g.address}</div>
+            <div className="st"><i style={{ background: PIN_LOOK[g.state].color }} />{PIN_LOOK[g.state].label}{g.note ? ` · ${g.note}` : ""}</div>
+            {g.gigId && <div className="go">Click to view or edit</div>}
+          </div>
+        )}
+      </div>
+    </AdvancedMarker>
+  );
+}
+
 export default function BulkMap() {
   const { theme } = useTheme();
   const ctx = useMapArea();
@@ -190,6 +213,12 @@ export default function BulkMap() {
   const batch = ctx?.pins;
   const posted = ctx?.posted;
   const simPins = ctx?.simPins;
+  // Hover a pin: its card; click: the gig opens in the right-side gig panel (posted gigs), or its row in Generate (not posted yet).
+  const [hoverPin, setHoverPin] = useState<string | null>(null);
+  const pickPin = (p: MapPin) => {
+    ctx?.setFocus(p.id);
+    if (p.gigId) ctx?.setOpenGig(p.gigId);
+  };
   const pins = useMemo(() => {
     // Posted gigs are shown from the simulations (the database), so a gig that
     // went disappears; Generate's own pins only for gigs not posted yet.
@@ -330,6 +359,14 @@ export default function BulkMap() {
         .bm-users label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600; }
         .bm-users i { width: 10px; height: 10px; border-radius: 3px; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); display: inline-block; }
         .bm-users-n { color: var(--text-secondary); border-left: 1px solid var(--border); padding-left: 10px; }
+        .bm-pinwrap { position: relative; cursor: pointer; }
+        .bm-hover { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); width: 240px; padding: 9px 11px; border-radius: 10px;
+          background: var(--bg-surface); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0,0,0,.22); font-size: 12px; line-height: 1.4; color: var(--text-secondary); white-space: normal; pointer-events: none; }
+        .bm-hover b { display: block; font-size: 13px; color: var(--text-primary); margin-bottom: 2px; }
+        .bm-hover .pay { color: var(--text-primary); font-weight: 600; }
+        .bm-hover .st { display: inline-flex; align-items: center; gap: 5px; margin-top: 4px; }
+        .bm-hover .st i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+        .bm-hover .go { margin-top: 5px; color: var(--blue); font-weight: 600; }
         .bm-link { align-self: flex-start; font: inherit; font-size: 11.5px; color: var(--blue); background: none; border: 0; padding: 0; cursor: pointer; margin-top: 2px; }
         /* New gig: glows for 2 s, then a normal pin. */
         .bm-glow-new { animation: bm-glow-new 2s ease-out; transform-origin: bottom center; }
@@ -365,17 +402,12 @@ export default function BulkMap() {
                 <div className="bm-pin" style={{ background: USER_COLOR, borderRadius: 3 }} />
               </AdvancedMarker>
             ))}
-            {pins.map((g) => (
-              <AdvancedMarker key={g.id} position={{ lat: g.lat, lng: g.lng }} title={pinText(g)}
-                zIndex={g.id === ctx.focus ? 10 : g.state === "posted" ? 2 : 1} onClick={() => ctx.setFocus(g.id)}>
-                <div className={[g.id === ctx.focus ? "bm-focus" : "", g.flash ? `bm-glow-${g.flash}` : ""].join(" ")} dangerouslySetInnerHTML={{ __html: pinSvg(g.flash === "gone" ? "#dc2626" : PIN_LOOK[g.state].color, g.id === ctx.focus) }} />
-              </AdvancedMarker>
-            ))}
+            {pins.map((g) => <PinMarker key={g.id} pin={g} focused={g.id === ctx.focus} hovered={g.id === hoverPin} onHover={setHoverPin} onPick={pickPin} />)}
           </Map>
         </APIProvider>
       ) : (
         // No Google key (local testing): OpenStreetMap instead, same tools.
-        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={pins} simAreas={ctx.simAreas} skipArea={ctx.activeSimId} onPickSim={ctx.pickSim} users={online.users} userColor={USER_COLOR} focus={ctx.focus} onPick={ctx.setFocus} />
+        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={pins} simAreas={ctx.simAreas} skipArea={ctx.activeSimId} onPickSim={ctx.pickSim} users={online.users} userColor={USER_COLOR} focus={ctx.focus} onPick={(id) => { const p = pins.find((x) => x.id === id); if (p) pickPin(p); }} />
       )}
 
       {slot ? createPortal(tools, slot) : tools}

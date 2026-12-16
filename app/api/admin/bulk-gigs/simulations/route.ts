@@ -88,6 +88,12 @@ export interface SimGig {
   status: string;
   title: string;
   hostId: string;
+  hostName: string;
+  amount: number;
+  currencyCode: string;
+  payType: string;
+  /** ms, null for Flexible */
+  scheduledAt: number | null;
   address: string;
   lat: number | null;
   lng: number | null;
@@ -362,6 +368,9 @@ export async function POST(req: NextRequest) {
           const loc = x?.location ?? g.location;
           gigs.push({
             id: s.id, exists: s.exists, status: String(g.status ?? ""), title: String(g.title ?? ""), hostId: String(g.hostId ?? ""),
+            hostName: String(g.hostName ?? ""),
+            amount: Number(g.ratePerSlot ?? g.budget ?? 0) || 0, currencyCode: String(g.currencyCode ?? ""), payType: String(g.payType ?? "flat"),
+            scheduledAt: typeof g.scheduledDate?.toMillis === "function" ? g.scheduledDate.toMillis() : null,
             address: String(x?.address ?? g.address ?? ""),
             lat: typeof loc?.latitude === "number" ? loc.latitude : null,
             lng: typeof loc?.longitude === "number" ? loc.longitude : null,

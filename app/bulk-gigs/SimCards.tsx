@@ -14,9 +14,9 @@ import { ChevronLeft, Copy, FastForward, KeyRound, Layers, Search, Settings2, Lo
 import { toast } from "@/components/ui/Toaster";
 import { ConfirmDialog } from "@/components/ui/Modal";
 import { GEN_COUNTRIES } from "@/lib/genAreas";
-import { addGigs, isLive, prepare, readyCount, removeGigs, simApi, simWeather, tick, type RunnerInfo, type SimGig, type Simulation } from "./simEngine";
+import { addGigs, isLive, prepare, readyCount, removeGigs, simApi, simWeather, simZone, tick, type RunnerInfo, type SimGig, type Simulation } from "./simEngine";
 import { isDue, nextStepAt } from "./simTiming";
-import { inPolygon, useMapArea } from "./mapArea";
+import { inPolygon, payText, useMapArea, whenText } from "./mapArea";
 import { Flag } from "./flags";
 
 /** How often the page checks whether a running simulation is due (and redraws the countdown). */
@@ -145,8 +145,10 @@ export default function SimCards() {
   // the ones that just went, briefly, so each change shows on the map.
   useEffect(() => {
     if (!ctx) return;
+    const zoneOf = new Map((sims ?? []).flatMap((s) => s.gigIds.map((id) => [id, simZone(s.country)] as const)));
     const pin = (g: SimGig, f?: "new" | "gone") => ({
-      id: `sim:${g.id}`, lat: g.lat!, lng: g.lng!, title: g.title, host: g.hostId, address: g.address,
+      id: `sim:${g.id}`, lat: g.lat!, lng: g.lng!, title: g.title, host: g.hostName || g.hostId, address: g.address,
+      pay: payText(g.amount, g.currencyCode, g.payType), when: whenText(g.scheduledAt, zoneOf.get(g.id)),
       state: "posted" as const, gigId: g.id, flash: f,
       note: f === "gone" ? "Gone (taken)" : g.applicants ? `${g.applicants} applicant${g.applicants === 1 ? "" : "s"}` : undefined,
     });
@@ -218,6 +220,13 @@ export default function SimCards() {
     const t2 = setTimeout(() => setLit((l) => (l === s.id ? null : l)), 1800);
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [ctx?.pickedSim?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A gig edited in the gig panel: its simulation's pins get the new text.
+  useEffect(() => {
+    const e = ctx?.editedGig;
+    if (!e) return;
+    for (const s of sims ?? []) if (s.gigIds.includes(e.id)) loadGigs(s.id).catch(() => {});
+  }, [ctx?.editedGig?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!ctx) return null;
 
