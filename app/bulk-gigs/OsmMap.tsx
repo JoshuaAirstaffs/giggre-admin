@@ -6,7 +6,7 @@
 // finished area to adjust it, generated gigs as pins.
 
 import { useEffect, useRef, useState } from "react";
-import { PIN_LOOK, type SimArea, panelCover, pinSvg, pinText, type MapPin, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
+import { PIN_LOOK, type SimArea, panelCover, pinSvg, pinText, workerSvg, type MapPin, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
 import { loadLeaflet } from "./osmFallback";
 
 const AREA_COLOR = "#2563eb";
@@ -157,8 +157,8 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     if (!map || !L) return;
     layers.current.users?.remove();
     layers.current.users = L.layerGroup(users.map((u) =>
-      L.circleMarker([u.lat, u.lng], { radius: 4, weight: 1, color: "#fff", fillColor: userColor, fillOpacity: 0.9 })
-        .bindTooltip(textEl(`Online gigworker: ${u.name || u.email}`)),
+      L.marker([u.lat, u.lng], { icon: L.divIcon({ className: "", html: workerSvg(userColor), iconSize: [22, 22], iconAnchor: [11, 11], tooltipAnchor: [0, -12] }) })
+        .bindTooltip(textEl(`${u.name || "(no name)"}${u.email ? `\n${u.email}` : ""}\nOnline gigworker`), { direction: "top" }),
     )).addTo(map);
     layers.current.pins?.bringToFront?.();
   }, [L, users, userColor]);

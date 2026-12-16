@@ -45,6 +45,16 @@ export function pinSvg(color: string, big = false): string {
     + `<circle cx="11" cy="11" r="3.8" fill="#fff"/></svg>`;
 }
 
+/**
+ * An online gigworker on the map: a round badge with a person in it, so it
+ * never looks like a host's gig pin (a pointed pin). Centre = their spot.
+ */
+export function workerSvg(color: string, size = 22): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 22 22" style="display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))">`
+    + `<circle cx="11" cy="11" r="10" fill="${color}" stroke="#fff" stroke-width="1.6"/>`
+    + `<circle cx="11" cy="8.2" r="3.2" fill="#fff"/><path d="M5.2 16.6c.9-2.9 3.2-4.4 5.8-4.4s4.9 1.5 5.8 4.4" fill="#fff"/></svg>`;
+}
+
 /** Tooltip text for a pin. */
 export const pinText = (p: MapPin) =>
   `${p.title}\n${[p.pay, p.when].filter(Boolean).join(" · ")}${p.pay || p.when ? "\n" : ""}${p.host}\n${p.address}\n${PIN_LOOK[p.state].label}${p.note ? ` · ${p.note}` : ""}${p.gigId ? "\nClick to view or edit" : ""}`;

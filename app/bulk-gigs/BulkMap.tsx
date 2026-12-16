@@ -10,7 +10,7 @@ import { APIProvider, AdvancedMarker, ColorScheme, Map, useMap } from "@vis.gl/r
 import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
-import { PIN_LOOK, areaCenter, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, polygonKm2, useMapArea, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
+import { PIN_LOOK, areaCenter, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, polygonKm2, useMapArea, workerSvg, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
 import { distanceM } from "@/lib/genGigs";
 import OsmMap from "./OsmMap";
 import { useOnlineUsers } from "./onlineWorkers";
@@ -217,6 +217,7 @@ export default function BulkMap() {
   const simPins = ctx?.simPins;
   // Hover a pin: its card; click: the gig opens in the right-side gig panel (posted gigs), or its row in Generate (not posted yet).
   const [hoverPin, setHoverPin] = useState<string | null>(null);
+  const [hoverUser, setHoverUser] = useState<string | null>(null);
   const pickPin = (p: MapPin) => {
     ctx?.setFocus(p.id);
     if (p.gigId) ctx?.setOpenGig(p.gigId);
@@ -362,7 +363,6 @@ export default function BulkMap() {
         .bm-users { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 5; display: inline-flex; align-items: center; gap: 10px; padding: 7px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-surface); box-shadow: 0 6px 24px rgba(0,0,0,.16); font-size: 12.5px; color: var(--text-primary); white-space: nowrap; }
         .bm-users.on { border-color: ${USER_COLOR}; }
         .bm-users label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600; }
-        .bm-users i { width: 10px; height: 10px; border-radius: 3px; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); display: inline-block; }
         .bm-users-n { color: var(--text-secondary); border-left: 1px solid var(--border); padding-left: 10px; }
         .bm-pinwrap { position: relative; cursor: pointer; }
         .bm-move { display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: grab; }
@@ -405,8 +405,17 @@ export default function BulkMap() {
             <SimAreasLayer areas={ctx.simAreas} skip={ctx.activeSimId} drawing={drawing} onPick={ctx.pickSim} />
             <AreaLayer drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} />
             {online.users.map((u) => (
-              <AdvancedMarker key={`u_${u.id}`} position={{ lat: u.lat, lng: u.lng }} title={`Online gigworker: ${u.name || u.email}`} zIndex={0}>
-                <div className="bm-pin" style={{ background: USER_COLOR, borderRadius: 3 }} />
+              <AdvancedMarker key={`u_${u.id}`} position={{ lat: u.lat, lng: u.lng }} anchorLeft="-50%" anchorTop="-50%" zIndex={hoverUser === u.id ? 20 : 0}>
+                <div className="bm-pinwrap" onMouseEnter={() => setHoverUser(u.id)} onMouseLeave={() => setHoverUser(null)}>
+                  <div dangerouslySetInnerHTML={{ __html: workerSvg(USER_COLOR) }} />
+                  {hoverUser === u.id && (
+                    <div className="bm-hover" style={{ width: "auto", minWidth: 150, whiteSpace: "nowrap" }}>
+                      <b>{u.name || "(no name)"}</b>
+                      {u.email && <div>{u.email}</div>}
+                      <div className="st"><i style={{ background: USER_COLOR }} />Online gigworker</div>
+                    </div>
+                  )}
+                </div>
               </AdvancedMarker>
             ))}
             {shownPins.map((g) => <PinMarker key={g.id} pin={g} focused={g.id === ctx.focus} hovered={g.id === hoverPin} onHover={setHoverPin} onPick={pickPin} />)}
@@ -429,7 +438,7 @@ export default function BulkMap() {
       <div className={`bm-users${showUsers ? " on" : ""}`}>
         <label>
           <input type="checkbox" checked={showUsers} onChange={(e) => setShowUsers(e.target.checked)} />
-          <i style={{ background: USER_COLOR }} /> Show online gigworkers
+          <span style={{ display: "inline-flex" }} dangerouslySetInnerHTML={{ __html: workerSvg(USER_COLOR, 16) }} /> Show online gigworkers
         </label>
         {showUsers && (
           <span className="bm-users-n">
