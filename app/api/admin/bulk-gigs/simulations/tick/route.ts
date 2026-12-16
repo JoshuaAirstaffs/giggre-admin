@@ -1,6 +1,7 @@
 // Gig simulations, 24/7: a scheduler (GitHub Actions, see
-// .github/workflows/gig-simulations.yml) calls this every few minutes, and
-// every running simulation that is due makes one change, with nobody signed
+// .github/workflows/gig-simulations.yml, or cron-job.org) calls this every
+// minute or few, and every running simulation that is due makes one small
+// step (simTiming.ts; a late call catches up), with nobody signed
 // in and no page open. Same steps as the page (app/bulk-gigs/simEngine.ts),
 // through the same Bulk Open Gigs routes, called in-process as
 // "System (Simulation)" (system.ts).
@@ -19,10 +20,15 @@ import { POST as hostGigsPost } from "@/app/api/admin/bulk-gigs/host-gigs/route"
 import { POST as placesPost } from "@/app/api/admin/bulk-gigs/places/route";
 import { POST as simsPost } from "@/app/api/admin/bulk-gigs/simulations/route";
 import { isRunnerKey, markRunnerUsed, systemSecret } from "../system";
+import { isDue, nextStepAt } from "@/app/bulk-gigs/simTiming";
 
 export const maxDuration = 60;
-/** Stop starting new simulations after this long (the rest go next call, most overdue first). */
-const BUDGET_MS = 40_000;
+/**
+ * Stop starting new simulations after this long (the rest go next call, most
+ * overdue first). Low enough that one more step fits in the 60 s, even one
+ * that looks up its area's crowded places for the first time (~18 s).
+ */
+const BUDGET_MS = 25_000;
 
 const ROUTES: Record<string, (req: NextRequest) => Promise<Response | undefined>> = {
   "/api/admin/bulk-gigs": bulkPost,
@@ -60,9 +66,7 @@ async function run(req: NextRequest) {
   const started = Date.now();
   const sims = await simApi.list();
   const now = Date.now();
-  const due = sims
-    .filter((s) => s.running && (!s.lastTickAt || now - s.lastTickAt >= s.settings.everyMin * 60_000 - 5_000))
-    .sort((a, b) => (a.lastTickAt ?? 0) + a.settings.everyMin * 60_000 - ((b.lastTickAt ?? 0) + b.settings.everyMin * 60_000));
+  const due = sims.filter((s) => isDue(s, now)).sort((a, b) => nextStepAt(a) - nextStepAt(b));
 
   const ran: { id: string; name: string; change: string }[] = [];
   const errors: { id: string; name: string; error: string }[] = [];

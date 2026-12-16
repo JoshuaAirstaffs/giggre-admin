@@ -26,6 +26,8 @@ import { callRow } from "./bulkUi";
 import { hostsFromFound, toRow } from "./genHosts";
 import { RECOMMENDED_GAP_M, SIM_SCHEDULE, inPolygon, polygonBounds, polygonKm2, recommendedGigs, useMapArea, type MapPin } from "./mapArea";
 import { HAS_GOOGLE_KEY, osmAddressesAt, osmAreaBounds, osmStreetPlaces } from "./osmFallback";
+import { crowdOf, crowdedPoints, freeOf, onStreets } from "./crowd";
+import { middleOf, weatherAt, weatherFor } from "./weather";
 import { simZone, toZone } from "./simEngine";
 
 const MAX_GEN = 1000;
@@ -206,7 +208,10 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
     stopRef.current = false;
     try {
       if (!count) throw new Error("Enter how many gigs to make.");
-      let list = generateGigs(Math.min(MAX_GEN, Math.max(1, count)), located, skills ?? [], { ...(mapCtx ? SIM_SCHEDULE : { flexiblePct, daysAhead }), tagalogPct: country === "PH" ? tagalogPct : 0 });
+      // A drawn area on the map: each gig's job fits the weather of its day there (weather.ts).
+      if (drawn) setBusy("Checking the weather in the drawn area…");
+      const weather = drawn ? weatherFor(await weatherAt(middleOf(drawn))) : undefined;
+      let list = generateGigs(Math.min(MAX_GEN, Math.max(1, count)), located, skills ?? [], { ...(mapCtx ? SIM_SCHEDULE : { flexiblePct, daysAhead }), tagalogPct: country === "PH" ? tagalogPct : 0, weather });
       // On the map page (gig simulations) the times (7 am–6 pm) are in the area's country, whatever this computer's clock.
       if (mapCtx) for (const g of list) if (g.scheduledAt != null) g.scheduledAt = toZone(g.scheduledAt, simZone(country));
 
@@ -236,29 +241,32 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
       const budget = list.length * POINTS_PER_GIG + 200;
       let sent = 0, lookupFailed = false;
 
-      // Test map (no Google key) + drawn area: take every street in the area
-      // in one request and place the gigs along them, instead of one slow
-      // lookup per spot. If that fails, the spot-by-spot lookup below runs.
-      if (!HAS_GOOGLE_KEY && drawn) {
-        setBusy("Getting the streets in the drawn area (one request, up to a minute)…");
-        const pool = await osmStreetPlaces(drawn).catch(() => null);
-        if (pool?.length) {
-          const spots = pool.filter((p) => inside(p));
-          while (pending.length && !stopRef.current) {
-            for (const p of spots) {
-              if (!pending.length) break;
-              if (!apart(p)) continue;
-              const g = pending.shift()!;
-              used.push(p);
-              Object.assign(g, { address: p.address, lat: p.lat, lng: p.lng, place: p.place });
-              placedIds.add(g.id);
-            }
-            showPlaced();
-            if (!pending.length || gap <= MIN_GAP_M) break;
-            gap = Math.max(MIN_GAP_M, Math.round(gap * 0.7));
+      // A drawn area: gigs go where people are (buildings, shops; crowd.ts),
+      // picked at random by how crowded each part is, not spread by distance.
+      // Only the same spot twice is avoided.
+      if (drawn) {
+        setBusy("Finding where people are in the drawn area (up to a minute)…");
+        const crowd = await crowdOf(drawn);
+        // Test map (no Google key): every street in the area in one request, for the addresses.
+        const streets = HAS_GOOGLE_KEY ? null : await osmStreetPlaces(drawn).catch(() => null);
+        for (let round = 0; round < 8 && pending.length && !stopRef.current; round++) {
+          const k = HAS_GOOGLE_KEY ? Math.min(60, pending.length * 2 + 4) : streets ? pending.length * 2 + 4 : Math.min(3, pending.length * 2);
+          const pts = crowdedPoints(crowd, drawn, k);
+          setBusy(`Finding street addresses where people are: ${list.length - pending.length}/${list.length}…`);
+          let found: (GenPlace | null)[] = [];
+          if (streets) found = onStreets(pts, streets);
+          else try { found = await addressesAt(pts, () => stopRef.current); } catch { lookupFailed = true; break; }
+          for (const p of found) {
+            if (!pending.length) break;
+            if (!p || !inside(p) || (p.place.countryCode && p.place.countryCode !== country) || !freeOf(p, used)) continue;
+            const g = pending.shift()!;
+            used.push(p);
+            Object.assign(g, { address: p.address, lat: p.lat, lng: p.lng, place: p.place });
+            placedIds.add(g.id);
           }
-          sent = budget; // done: skip the spot-by-spot lookup
+          showPlaced();
         }
+        sent = budget; // done: skip the spot-by-spot lookup (province / state only)
       }
 
       while (pending.length && sent < budget && !stopRef.current) {
@@ -302,10 +310,10 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
       if (left.size) {
         toast.warning(`${plural(left.size, "gig")} left out`, lookupFailed
           ? "An address lookup failed. Generate again to retry."
-          : `Not enough street addresses at least ${gap} m apart were found in ${where}. Try fewer gigs or a bigger ${drawn ? "area" : AREA_WORD[country].toLowerCase()}.`);
+          : drawn ? `Not enough street addresses were found where people are in ${where}. Generate again or draw a bigger area.`
+          : `Not enough street addresses at least ${gap} m apart were found in ${where}. Try fewer gigs or a bigger ${AREA_WORD[country].toLowerCase()}.`);
       }
 
-      if (drawn && list.length && gap < MIN_APART_M) toast.info("Gigs fitted to the area", `Placed at least ${gap} m apart so they fit in the drawn area.`);
       setGigs(list);
       setStatus(new Map(list.map((g) => [g.id, { state: "ready" }])));
       setOpen(new Set());

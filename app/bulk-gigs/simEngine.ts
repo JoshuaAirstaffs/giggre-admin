@@ -10,14 +10,17 @@
 // calls the same routes in-process as System (setSimServer below).
 
 import { readApiJson } from "@/lib/apiResponse";
-import { distanceM, generateGigs, type GenGig } from "@/lib/genGigs";
+import { generateGigs, type GenGig } from "@/lib/genGigs";
 import type { GenPlace } from "@/app/api/admin/bulk-gigs/places/route";
 import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
-import type { SimGig, SimSettings, Simulation } from "@/app/api/admin/bulk-gigs/simulations/route";
+import type { SimCycle, SimGig, SimSettings, Simulation } from "@/app/api/admin/bulk-gigs/simulations/route";
 import type { RunnerInfo } from "@/app/api/admin/bulk-gigs/simulations/system";
 import { hostsFromFound, toRow } from "./genHosts";
-import { SIM_SCHEDULE, inPolygon, polygonBounds, polygonKm2, type LatLng } from "./geo";
+import { SIM_SCHEDULE, inPolygon, type LatLng } from "./geo";
 import { HAS_GOOGLE_KEY, osmAddressesAt, osmStreetPlaces } from "./osmFallback";
+import { crowdOf, crowdedPoints, freeOf, onStreets, type Crowd } from "./crowd";
+import { middleOf, weatherAt, weatherFor, weatherLabel } from "./weather";
+import { stepMsOf } from "./simTiming";
 
 /** Hosts per host-gigs search (same as HOST_BATCH in bulkUi.tsx). */
 const HOST_BATCH = 50;
@@ -65,7 +68,7 @@ export function toZone(ms: number, zone: string): number {
   return ms + (here - zoneOffsetMin(zone, ms)) * 60_000;
 }
 
-export type { RunnerInfo, SimGig, SimSettings, Simulation };
+export type { RunnerInfo, SimCycle, SimGig, SimSettings, Simulation };
 
 async function post<T extends object>(url: string, body: object): Promise<T> {
   const r = await send(url, body);
@@ -87,7 +90,16 @@ export const simApi = {
   runnerKey: () => post<{ key: string }>(SIMS, { action: "runnerKey" }).then((r) => r.key),
   claim: (id: string) => post<{ claimed: boolean }>(SIMS, { action: "claim", id }).then((r) => r.claimed),
   expire: (id: string) => post<{ sim: Simulation; expired: string[] }>(SIMS, { action: "expire", id }).then((r) => r.expired),
+  crowdGet: (id: string) => post<{ crowd: Crowd | null }>(SIMS, { action: "crowdGet", id }).then((r) => r.crowd),
+  crowdSet: (id: string, crowd: Crowd) => post<{ ok: boolean }>(SIMS, { action: "crowdSet", id, crowd }),
 };
+
+/** Where people are in the simulation's area (kept with the simulation, see crowd.ts). */
+const crowdFor = (sim: Simulation) =>
+  crowdOf(sim.area, { get: () => simApi.crowdGet(sim.id), set: (c) => simApi.crowdSet(sim.id, c) }, server ? 18_000 : 45_000);
+
+/** Today's weather in the simulation's area, e.g. "Rain · 24–29°C" (null if it can't be looked up). */
+export const simWeather = async (sim: Simulation) => weatherLabel(await weatherAt(middleOf(sim.area)));
 
 /** A gig still up for grabs: open, nobody applied, nobody hired. */
 export const isLive = (g: SimGig) => g.exists && g.status === "open";
@@ -114,49 +126,34 @@ export async function removeGigs(sim: Simulation, live: SimGig[], n: number): Pr
 /** Street spots per simulation area (one Overpass request each, test map only). */
 const streetCache = new Map<string, GenPlace[]>();
 
-async function googleSpots(area: LatLng[], want: number): Promise<GenPlace[]> {
-  const b = polygonBounds(area);
-  const points: LatLng[] = [];
-  for (let t = 0; points.length < Math.min(60, want * 4) && t < 5000; t++) {
-    const p = { lat: b.south + Math.random() * (b.north - b.south), lng: b.west + Math.random() * (b.east - b.west) };
-    if (inPolygon(p, area)) points.push(p);
-  }
-  const r = await post<{ places?: (GenPlace | null)[] }>("/api/admin/bulk-gigs/places", { points });
-  return (r.places ?? []).filter((p): p is GenPlace => !!p && inPolygon(p, area));
-}
-
-/** `n` real street spots in the area, apart from each other and from `avoid`. */
+/**
+ * `n` real spots in the area where people are (crowd.ts): crowded points,
+ * each given its street address (Google, or the nearest OpenStreetMap street
+ * on the test map). Not on a spot in `avoid`.
+ */
 async function spotsIn(sim: Simulation, n: number, avoid: LatLng[]): Promise<GenPlace[]> {
-  let pool: GenPlace[] | undefined;
-  if (HAS_GOOGLE_KEY) pool = await googleSpots(sim.area, n);
-  else {
+  const points = crowdedPoints(await crowdFor(sim), sim.area, Math.min(60, n * 2 + 4));
+  let pool: GenPlace[] = [];
+  if (HAS_GOOGLE_KEY) {
+    const r = await post<{ places?: (GenPlace | null)[] }>("/api/admin/bulk-gigs/places", { points });
+    pool = (r.places ?? []).filter((p): p is GenPlace => !!p && inPolygon(p, sim.area));
+  } else {
     const key = `${sim.id}:${JSON.stringify(sim.area)}`;
     if (!streetCache.has(key)) {
       try { streetCache.set(key, await osmStreetPlaces(sim.area)); }
       catch {
-        // Street servers busy: look up random spots one by one instead (slower, ~1 per second; not cached).
-        const b = polygonBounds(sim.area);
-        const points: LatLng[] = [];
-        for (let t = 0; points.length < Math.min(30, n * 3) && t < 5000; t++) {
-          const p = { lat: b.south + Math.random() * (b.north - b.south), lng: b.west + Math.random() * (b.east - b.west) };
-          if (inPolygon(p, sim.area)) points.push(p);
-        }
-        pool = (await osmAddressesAt(points)).filter((p): p is GenPlace => !!p && inPolygon(p, sim.area));
+        // Street servers busy: look up the crowded points one by one instead (slower, ~1 per second).
+        pool = (await osmAddressesAt(points.slice(0, Math.min(points.length, n + 2)))).filter((p): p is GenPlace => !!p && inPolygon(p, sim.area));
       }
     }
-    pool ??= [];
-    if (streetCache.has(key)) pool = shuffle([...streetCache.get(key)!]).filter((p) => inPolygon(p, sim.area));
+    const streets = streetCache.get(key);
+    if (streets) pool = onStreets(points, streets).filter((p): p is GenPlace => !!p);
   }
   pool = pool.filter((p) => !p.place.countryCode || p.place.countryCode === sim.country);
-  // Spaced like Generate gigs does for a drawn area: the gap fits the target.
-  let gap = Math.round(Math.min(500, Math.max(30, 0.6 * Math.sqrt((polygonKm2(sim.area) * 1e6) / Math.max(1, sim.settings.target)))));
   const out: GenPlace[] = [];
-  while (out.length < n && gap >= 30) {
-    for (const p of pool) {
-      if (out.length >= n) break;
-      if ([...avoid, ...out].every((q) => distanceM(p, q) >= gap)) out.push(p);
-    }
-    gap = gap > 30 ? Math.max(30, Math.round(gap * 0.7)) : 0;
+  for (const p of pool) {
+    if (out.length >= n) break;
+    if (freeOf(p, avoid) && freeOf(p, out)) out.push(p);
   }
   return out;
 }
@@ -194,7 +191,7 @@ export const readyCount = (sim: Simulation) => {
  * changes' worth of new gigs (apart from the gigs there now), and the hosts.
  */
 export async function prepare(sim: Simulation, live: SimGig[]): Promise<number> {
-  const want = sim.settings.changeMax * 2;
+  const want = Math.min(40, Math.max(4, sim.settings.stepCome * 3));
   const r = reserve.get(sim.id);
   const have = r && r.areaKey === areaKeyOf(sim) ? r.spots : [];
   if (have.length >= want) return have.length;
@@ -212,14 +209,16 @@ export async function addGigs(sim: Simulation, live: SimGig[], n: number): Promi
   const hosts = hostsFromFound(await hostsOf(sim)).filter((h) => h.countryCode === sim.country);
   if (!hosts.length) throw new Error(`None of this simulation's hosts is in ${sim.country}.`);
   const skills = await skillNames();
-  let list: GenGig[] = generateGigs(n, hosts, skills, { ...SIM_SCHEDULE, tagalogPct: sim.country === "PH" ? 80 : 0 });
+  // The area's weather: each gig's job fits its day (rain, snow, heat; see weather.ts).
+  const weather = weatherFor(await weatherAt(middleOf(sim.area)));
+  let list: GenGig[] = generateGigs(n, hosts, skills, { ...SIM_SCHEDULE, tagalogPct: sim.country === "PH" ? 80 : 0, weather });
   // Gig times (7 am–6 pm) in the simulation's own country, wherever the page or server runs.
   const zone = server ? server.timeZone(sim.country) : simZone(sim.country);
   for (const g of list) if (g.scheduledAt != null) g.scheduledAt = toZone(g.scheduledAt, zone);
   // Spots: the ones got ready ahead first (still free of the gigs there now), then a fresh lookup.
   const liveSpots = live.filter(isLive).flatMap((g) => (g.lat != null && g.lng != null ? [{ lat: g.lat, lng: g.lng }] : []));
   const r = reserve.get(sim.id);
-  const ready = r && r.areaKey === areaKeyOf(sim) ? r.spots.filter((p) => inPolygon(p, sim.area) && liveSpots.every((q) => distanceM(p, q) >= 30)) : [];
+  const ready = r && r.areaKey === areaKeyOf(sim) ? r.spots.filter((p) => inPolygon(p, sim.area) && freeOf(p, liveSpots)) : [];
   const spots = ready.splice(0, list.length);
   reserve.set(sim.id, { areaKey: areaKeyOf(sim), spots: ready });
   if (spots.length < list.length) spots.push(...await spotsIn(sim, list.length - spots.length, [...liveSpots, ...spots]));
@@ -249,16 +248,40 @@ export async function addGigs(sim: Simulation, live: SimGig[], n: number): Promi
   return made;
 }
 
-// ── One tick ─────────────────────────────────────────────────────────────────
+// ── One step ─────────────────────────────────────────────────────────────────
+
+const MAX_GO_PER_STEP = 100;
+/** Adding is slow (each gig is posted): a step that has to catch up adds at most this many. */
+const MAX_COME_PER_STEP = 20;
 
 /**
- * One change of a running simulation: dated gigs whose time is over expire
- * (if nobody took them), then some gigs go (as if taken) or new ones come, a random number between changeMin and changeMax, keeping near the
- * target: above it gigs mostly go, far below it gigs come.
+ * A new interval's numbers: how many go and come, random in the settings'
+ * ranges, then nudged so the gigs stay near the target (between 80 % and
+ * 110 % of it at the end of the interval).
+ */
+function newCycle(sim: Simulation, count: number, startedAt: number): SimCycle {
+  const s = sim.settings;
+  let go = Math.min(count, rnd(s.goMin, s.goMax));
+  let come = rnd(s.comeMin, s.comeMax);
+  const hi = Math.ceil(s.target * 1.1), lo = Math.floor(s.target * 0.8);
+  let after = count - go + come;
+  if (after > hi) { const cut = Math.min(come, after - hi); come -= cut; after -= cut; }
+  if (after > hi) go = Math.min(count, go + (after - hi));
+  after = count - go + come;
+  if (after < lo) { const cut = Math.min(go, lo - after); go -= cut; after += cut; }
+  if (after < lo) come += lo - after;
+  return { startedAt, go, come, gone: 0, came: 0 };
+}
+
+/**
+ * One small step of a running simulation: dated gigs whose time is over expire
+ * (if nobody took them); then a few gigs go (as if taken) and a few new ones
+ * come, working through this interval's numbers (SimCycle). A new interval
+ * draws new numbers. A late step (the scheduler came late) catches up.
  */
 export async function tick(sim: Simulation, opts: { force?: boolean } = {}): Promise<string | null> {
-  // Take the simulation for this change first (unless the admin pressed Step):
-  // if the page and the server runner both see it due, only one makes the change.
+  // Take the simulation for this step first (unless the admin pressed Step):
+  // if the page and the server runner both see it due, only one makes it.
   if (!opts.force && !(await simApi.claim(sim.id))) return null;
   // Dated gigs whose time is over and nobody took expire first, as real ones do.
   let live = await simApi.gigs(sim.id);
@@ -267,20 +290,42 @@ export async function tick(sim: Simulation, opts: { force?: boolean } = {}): Pro
   const expired = due ? (await simApi.expire(sim.id)).length : 0;
   if (expired) live = await simApi.gigs(sim.id);
   const count = live.filter(isLive).length;
-  const { target, changeMin, changeMax } = sim.settings;
-  const k = rnd(changeMin, changeMax);
-  const goChance = count >= target ? 0.85 : count <= target * 0.5 ? 0.1 : 0.5;
-  let change = "";
-  if (Math.random() < goChance && count > 0) {
-    const n = await removeGigs(sim, live, Math.min(k, count));
-    change = n ? `-${n}` : "";
+
+  const s = sim.settings;
+  const cycleMs = s.everyMin * 60_000, stepMs = stepMsOf(s);
+  let cyc = sim.cycle;
+  if (!cyc || now >= cyc.startedAt + cycleMs) {
+    // Keep the rhythm (the next interval starts where the last one ended), unless it's long past.
+    const start = cyc && now - (cyc.startedAt + cycleMs) < cycleMs ? cyc.startedAt + cycleMs : now;
+    cyc = newCycle(sim, count, start);
   }
-  if (!change) {
-    const room = Math.max(0, Math.ceil(target * 1.1) - count);
-    const n = room ? (await addGigs(sim, live, Math.min(k, room))).length : 0;
-    change = n ? `+${n}` : "±0";
-  }
-  if (expired) change = `${expired} expired, ${change}`;
-  await simApi.update(sim.id, { tick: true, lastChange: change });
+  // Steps left in this interval, and steps missed since the last one (a late scheduler).
+  const stepsLeft = Math.max(1, Math.floor((cyc.startedAt + cycleMs - now) / stepMs));
+  const missed = opts.force || !sim.lastTickAt ? 1 : Math.min(10, Math.max(1, Math.floor((now - sim.lastTickAt + 5_000) / stepMs)));
+  const size = (left: number, per: number, max: number) => Math.min(left, max, Math.max(per * missed, Math.ceil(left / stepsLeft)));
+  const goN = size(cyc.go - cyc.gone, s.stepGo, MAX_GO_PER_STEP);
+  const comeN = size(cyc.come - cyc.came, s.stepCome, MAX_COME_PER_STEP);
+
+  let removed = 0, added = 0, failed: unknown = null;
+  try {
+    if (goN > 0) {
+      removed = await removeGigs(sim, live, goN);
+      // Nothing more to take (the rest have applicants): this interval's going is done.
+      cyc.gone = removed < goN ? cyc.go : cyc.gone + removed;
+    }
+    if (comeN > 0) {
+      const room = Math.max(0, MAX_GIGS_PER_SIM - (count - removed));
+      added = room ? (await addGigs(sim, live, Math.min(comeN, room))).length : 0;
+      cyc.came += added;
+    }
+  } catch (e) { failed = e; }
+  const parts = [expired ? `${expired} expired` : "", removed ? `-${removed}` : "", added ? `+${added}` : ""].filter(Boolean);
+  const change = parts.join(", ") || "±0";
+  // Saved even when adding failed, so what went isn't counted again.
+  await simApi.update(sim.id, { tick: true, lastChange: change, cycle: cyc });
+  if (failed) throw failed;
   return change;
 }
+
+/** The simulation's hard ceiling (same as the route's MAX_GIGS). */
+const MAX_GIGS_PER_SIM = 2000;

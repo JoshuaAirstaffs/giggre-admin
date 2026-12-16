@@ -14,12 +14,21 @@ import { ChevronLeft, Copy, FastForward, KeyRound, Layers, Search, Settings2, Lo
 import { toast } from "@/components/ui/Toaster";
 import { ConfirmDialog } from "@/components/ui/Modal";
 import { GEN_COUNTRIES } from "@/lib/genAreas";
-import { addGigs, isLive, prepare, readyCount, removeGigs, simApi, tick, type RunnerInfo, type SimGig, type Simulation } from "./simEngine";
+import { addGigs, isLive, prepare, readyCount, removeGigs, simApi, simWeather, tick, type RunnerInfo, type SimGig, type Simulation } from "./simEngine";
+import { isDue, nextStepAt } from "./simTiming";
 import { inPolygon, useMapArea } from "./mapArea";
 import { Flag } from "./flags";
 
 /** How often the page checks whether a running simulation is due (and redraws the countdown). */
 const CHECK_MS = 1000;
+
+/** A new simulation's settings: every 24 h, 5–25 % of the gigs go and come, 2 at a time every 2 minutes. */
+const newSettings = (n: number) => {
+  const lo = Math.max(1, Math.round(n * 0.05)), hi = Math.max(2, Math.round(n * 0.25));
+  return { target: n, everyMin: 24 * 60, everyUnit: "hr" as const, goMin: lo, goMax: hi, comeMin: lo, comeMax: hi, stepMin: 2, stepGo: 2, stepCome: 2 };
+};
+/** "21 h", "35 min". */
+const dur = (ms: number) => (ms >= 2 * 3_600_000 ? `${Math.round(ms / 3_600_000)} h` : ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : "under a minute");
 
 const ago = (ms: number | null) => {
   if (!ms) return "never";
@@ -56,6 +65,8 @@ export default function SimCards() {
   const FLASH_MS = 2000;
   // Next changes got ready in the background: which simulation is being prepared.
   const [preparing, setPreparing] = useState<string | null>(null);
+  /** Today's weather in each opened simulation's area. */
+  const [weather, setWeather] = useState<Map<string, string>>(new Map());
   const prepRef = useRef(false);
   const prepNext = async (s: Simulation) => {
     if (prepRef.current) return;
@@ -115,7 +126,7 @@ export default function SimCards() {
         const tally = new Map<string, number>();
         for (const p of places) { const k = [p.city, p.province ?? p.region].filter(Boolean).join(", "); if (k) tally.set(k, (tally.get(k) ?? 0) + 1); }
         const name = [...tally].sort((a, b) => b[1] - a[1])[0]?.[0] || `Simulation ${new Date().toLocaleDateString()}`;
-        const s = await simApi.create({ name, country: ctx.country, area: ctx.area, hostIds: ctx.chosenHosts, gigIds: ids, settings: { target: ids.length, everyMin: 10, changeMin: 1, changeMax: Math.max(2, Math.round(ids.length / 6)) } });
+        const s = await simApi.create({ name, country: ctx.country, area: ctx.area, hostIds: ctx.chosenHosts, gigIds: ids, settings: newSettings(ids.length) });
         setSims((xs) => [s, ...(xs ?? [])]);
         await loadGigs(s.id);
         ctx.setActiveSimId(null);
@@ -160,10 +171,10 @@ export default function SimCards() {
     const t = setInterval(async () => {
       setNow(Date.now());
       if (running.current || !sims) return;
-      const due = sims.find((s) => s.running && !busy.has(s.id) && (!s.lastTickAt || Date.now() - s.lastTickAt >= s.settings.everyMin * 60_000));
+      const due = sims.find((s) => !busy.has(s.id) && isDue(s));
       if (!due) {
         // Meanwhile, get the next change of a running simulation ready.
-        const todo = sims.find((s) => s.running && !busy.has(s.id) && readyCount(s) < s.settings.changeMax * 2);
+        const todo = sims.find((s) => s.running && !busy.has(s.id) && readyCount(s) < s.settings.stepCome * 2);
         if (todo && !prepRef.current) prepNext(todo);
         return;
       }
@@ -217,6 +228,7 @@ export default function SimCards() {
     ctx.setArea(s.area);
     if (s.hostIds.length) ctx.hostApi.use(s.hostIds);
     loadGigs(s.id).catch(() => {});
+    if (!weather.has(s.id)) simWeather(s).then((w) => w && setWeather((m) => new Map(m).set(s.id, w))).catch(() => {});
   };
   openRef.current = open;
   const setRunning = async (s: Simulation, on: boolean) => {
@@ -334,7 +346,9 @@ export default function SimCards() {
               const taken = gigs?.filter((g) => isLive(g) && (g.applicants || g.filled)).length ?? 0;
               const b = busy.get(s.id);
               const isOpen = ctx.activeSimId === s.id;
-              const next = s.running && s.lastTickAt ? Math.max(0, Math.round((s.lastTickAt + s.settings.everyMin * 60_000 - Date.now()) / 1000)) : null;
+              const next = s.running && s.lastTickAt ? Math.max(0, Math.round((nextStepAt(s) - Date.now()) / 1000)) : null;
+              const cyc = s.cycle;
+              const cycleLeft = cyc ? cyc.startedAt + s.settings.everyMin * 60_000 - Date.now() : null;
               return (
                 <div key={s.id} id={`sc-${s.id}`} className={`sc-item${isOpen ? " on" : ""}${lit === s.id ? " lit" : ""}`}>
                   <div className="sc-line" onClick={() => open(s)} title={isOpen ? "Close it" : "Show it on the map"}>
@@ -350,7 +364,11 @@ export default function SimCards() {
                     <div className="sc-body">
                       {editing.has(s.id) && <input className="sc-num" style={{ width: "100%", fontWeight: 600 }} defaultValue={s.name} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== s.name) simApi.update(s.id, { name: v }).then(putSim).catch((er) => toast.error("Couldn't rename", er.message)); }} />}
                       <span>{GEN_COUNTRIES[s.country]} · <b style={{ color: "var(--text-primary)" }}>{count ?? "…"}</b> / {s.settings.target} gigs{taken ? ` · ${taken} with applicants` : ""}</span>
-                      <span>{s.running ? <>Running · next change {next == null ? "soon" : next > 60 ? `in ${Math.round(next / 60)} min` : `in ${next}s`}</> : "Paused"} · last {s.lastChange ?? "—"} {ago(s.lastTickAt)}</span>
+                      <span>{s.running ? <>Running · next step {next == null ? "soon" : next > 60 ? `in ${Math.round(next / 60)} min` : `in ${next}s`}</> : "Paused"} · last {s.lastChange ?? "—"} {ago(s.lastTickAt)}</span>
+                      {cyc && cycleLeft != null && cycleLeft > 0 && (
+                        <span title="This interval's numbers, done a few gigs per step">This interval: <b style={{ color: "var(--text-primary)" }}>−{cyc.gone}</b> of {cyc.go} · <b style={{ color: "var(--text-primary)" }}>+{cyc.came}</b> of {cyc.come} · new numbers in {dur(cycleLeft)}</span>
+                      )}
+                      {weather.get(s.id) && <span title="Today's weather there (Open-Meteo); gigs are made to fit each day's weather">Weather: {weather.get(s.id)}</span>}
                       {b && <span style={{ color: "var(--blue)" }}><Loader2 size={11} className="wb-spin" /> {b}</span>}
                       {s.running && !b && (preparing === s.id
                         ? <span><Loader2 size={11} className="wb-spin" /> Getting the next change ready…</span>
@@ -364,12 +382,27 @@ export default function SimCards() {
                       {editing.has(s.id) && (
                         <>
                           <div className="sc-row">
-                            Target <input className="sc-num" type="number" min={1} defaultValue={s.settings.target} onBlur={(e) => saveSettings(s, { target: Number(e.target.value) })} />
-                            every <input className="sc-num" type="number" min={1} defaultValue={s.settings.everyMin} onBlur={(e) => saveSettings(s, { everyMin: Number(e.target.value) })} /> min
+                            Target <input className="sc-num" type="number" min={1} defaultValue={s.settings.target} onBlur={(e) => saveSettings(s, { target: Number(e.target.value) })} /> gigs
+                          </div>
+                          <div className="sc-row" title="Each interval draws new numbers of gigs that go and come">
+                            Interval <input key={`ev-${s.settings.everyUnit}`} className="sc-num" type="number" min={1} defaultValue={s.settings.everyUnit === "hr" ? +(s.settings.everyMin / 60).toFixed(2) : s.settings.everyMin}
+                              onBlur={(e) => saveSettings(s, { everyMin: Math.round(Number(e.target.value) * (s.settings.everyUnit === "hr" ? 60 : 1)) })} />
+                            <select className="sc-num" style={{ width: 58 }} value={s.settings.everyUnit} onChange={(e) => saveSettings(s, { everyUnit: e.target.value as "min" | "hr" })}>
+                              <option value="min">min</option><option value="hr">hr</option>
+                            </select>
                           </div>
                           <div className="sc-row">
-                            Change by <input className="sc-num" type="number" min={1} defaultValue={s.settings.changeMin} onBlur={(e) => saveSettings(s, { changeMin: Number(e.target.value) })} />
-                            to <input className="sc-num" type="number" min={1} defaultValue={s.settings.changeMax} onBlur={(e) => saveSettings(s, { changeMax: Number(e.target.value) })} /> gigs
+                            Go <input className="sc-num" type="number" min={0} defaultValue={s.settings.goMin} onBlur={(e) => saveSettings(s, { goMin: Number(e.target.value) })} />
+                            to <input className="sc-num" type="number" min={0} defaultValue={s.settings.goMax} onBlur={(e) => saveSettings(s, { goMax: Number(e.target.value) })} /> per interval
+                          </div>
+                          <div className="sc-row">
+                            Come <input className="sc-num" type="number" min={0} defaultValue={s.settings.comeMin} onBlur={(e) => saveSettings(s, { comeMin: Number(e.target.value) })} />
+                            to <input className="sc-num" type="number" min={0} defaultValue={s.settings.comeMax} onBlur={(e) => saveSettings(s, { comeMax: Number(e.target.value) })} /> per interval
+                          </div>
+                          <div className="sc-row" title="Gigs go and come a little at a time: this many every few minutes">
+                            Every <input className="sc-num" type="number" min={1} max={60} defaultValue={s.settings.stepMin} onBlur={(e) => saveSettings(s, { stepMin: Number(e.target.value) })} /> min:
+                            −<input className="sc-num" type="number" min={0} defaultValue={s.settings.stepGo} onBlur={(e) => saveSettings(s, { stepGo: Number(e.target.value) })} />
+                            +<input className="sc-num" type="number" min={0} defaultValue={s.settings.stepCome} onBlur={(e) => saveSettings(s, { stepCome: Number(e.target.value) })} />
                           </div>
                           <div className="sc-row">
                             <button type="button" className="sc-btn" disabled={!!b} onClick={() => more(s, 5)}><Plus size={12} /> 5 gigs</button>

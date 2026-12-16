@@ -20,8 +20,35 @@ import { EXTRAS_TL, JOBS_TL, PLACES_TL, hoursTl } from "./genGigsTl";
 type Range = [number, number];
 interface Pay { flat: Range; hourly: Range }
 
-/** A title and the description that goes with it; `only` limits it to the skills it fits. */
-type Job = [title: string, description: string, only?: RegExp];
+/**
+ * A title and the description that goes with it; `only` limits it to the
+ * skills it fits; `when` makes it a weather job, only made on a day with that
+ * weather (see WeatherTag; without weather a day counts as "growing" and "dry").
+ */
+type Job = [title: string, description: string, only?: RegExp, when?: WeatherTag];
+
+/**
+ * The weather of a gig's day, from the area's forecast (Bulk Open Gigs map):
+ * rain, storm, snow, freeze (hard frost), hot, cold, clear; fall and winter
+ * (season); growing (lawns and plants grow: no snow, frost or cold) and dry
+ * (no rain, storm or snow).
+ */
+export type WeatherTag = "rain" | "storm" | "snow" | "freeze" | "hot" | "cold" | "clear" | "fall" | "winter" | "growing" | "dry";
+const NO_WEATHER: WeatherTag[] = ["growing", "dry"];
+
+/** How much more (or less) of each kind of work a weather brings; kinds not named stay 1. */
+const WEATHER_WEIGHT: Partial<Record<WeatherTag, Record<string, number>>> = {
+  rain: { garden: 0.3, painting: 0.4, events: 0.5, moving: 0.6, driving: 0.7, delivery: 1.8, cleaning: 1.3, plumbing: 1.6, carpentry: 1.3, electrical: 1.2, food: 1.4, admin: 1.2, tech: 1.2, design: 1.2, tutoring: 1.2 },
+  storm: { garden: 0.4, painting: 0.2, events: 0.2, moving: 0.3, driving: 0.4, delivery: 1.2, cleaning: 1.5, plumbing: 2, carpentry: 1.8, electrical: 1.5, food: 1.3 },
+  snow: { painting: 0.3, events: 0.6, moving: 0.6, driving: 1.3, delivery: 1.7, plumbing: 1.4, electrical: 1.3, care: 1.2, food: 1.3, garden: 1.3 },
+  freeze: { plumbing: 1.3, electrical: 1.3, painting: 0.3, garden: 0.6, events: 0.7 },
+  cold: { garden: 0.6, painting: 0.5, events: 0.8 },
+  hot: { electrical: 1.6, driving: 1.3, garden: 1.2, delivery: 1.2 },
+  clear: { garden: 1.3, painting: 1.2, moving: 1.2, events: 1.3, driving: 1.2 },
+  fall: { garden: 1.2 },
+};
+/** A weather job on a day with its weather is this much likelier than the others. */
+const WEATHER_JOB_BOOST = 2;
 
 /** Where the work happens — generated gigs get a real place of this kind (api/admin/bulk-gigs/places). */
 export type GenSite = "home" | "shop" | "office" | "venue";
@@ -51,6 +78,7 @@ const KINDS: Kind[] = [
       ["Move-out cleaning", "Full clean of an empty {place} before new tenants move in, including cabinets and windows."],
       ["Kitchen and bathroom cleaning", "Scrub the kitchen and two bathrooms: sinks, tiles, toilet, stove and counters."],
       ["Post-renovation cleanup", "Clean up dust and debris after a small renovation and wipe down all surfaces."],
+      ["Flood cleanup at a {place}", "Clean mud and water out of a {place} after the flooding: mop and scrub the floors and wash down the furniture.", undefined, "storm"],
       ["Wash and fold laundry", "Wash, dry and fold two baskets of laundry; washing machine on site.", /laundry/i],
       ["Iron and fold clothes", "Iron and fold about 20 pieces of clothing.", /laundry/i],
       ["Organize closets and storage", "Sort, declutter and organize two closets and a storage room.", /organi[sz]/i],
@@ -111,6 +139,8 @@ const KINDS: Kind[] = [
       ["Fix a running toilet", "Replace the flush valve and fix a toilet that keeps running."],
       ["Install a shower water heater", "Install a new shower water heater (unit already bought)."],
       ["Fix low water pressure", "Find out why the kitchen and bathroom have low water pressure and fix it."],
+      ["Unclog drains after heavy rain", "Clear the clogged drains and the outside canal so the rainwater flows out again.", undefined, "rain"],
+      ["Thaw and fix frozen pipes", "Thaw the frozen water pipes safely, fix any that cracked and wrap them against the cold.", undefined, "freeze"],
     ],
     extras: ["Bring your own tools.", "Parts are reimbursed with a receipt.", "Please send photos when done."],
     hours: [1, 4], hourly: 0.3, crew: 0.05,
@@ -119,10 +149,15 @@ const KINDS: Kind[] = [
   {
     key: "garden", site: "home", match: /garden|landscap|grounds|lawn|yard|pressure wash/i,
     jobs: [
-      ["Lawn mowing and edging", "Mow the lawn, trim the edges and bag the clippings."],
+      ["Lawn mowing and edging", "Mow the lawn, trim the edges and bag the clippings.", undefined, "growing"],
       ["Garden cleanup", "Pull weeds, rake leaves and clean up the garden beds."],
       ["Trim hedges and small trees", "Trim the hedges and two small trees along the fence."],
-      ["Plant and mulch flower beds", "Plant new shrubs and flowers and spread mulch."],
+      ["Plant and mulch flower beds", "Plant new shrubs and flowers and spread mulch.", undefined, "growing"],
+      ["Shovel snow from a driveway", "Shovel the snow off the driveway, the front steps and the walkway, then spread salt.", undefined, "snow"],
+      ["Clear snow in front of a shop", "Clear the snow from the sidewalk and parking spots in front of a small shop; shovels and salt provided.", undefined, "snow"],
+      ["Rake and bag fall leaves", "Rake the leaves in the front and back yard and bag them for pickup.", undefined, "fall"],
+      ["Clean the gutters", "Clear the leaves out of the gutters and downspouts before the weather turns.", undefined, "fall"],
+      ["Clear fallen branches after a storm", "Cut up and haul away fallen branches and debris from the yard after the storm.", undefined, "storm"],
       ["Pressure wash the driveway", "Pressure wash the driveway and the front walkway; machine provided.", /pressure/i],
       ["Pressure wash a patio and walls", "Pressure wash the patio floor and the outside walls.", /pressure/i],
     ],
@@ -155,9 +190,9 @@ const KINDS: Kind[] = [
     key: "painting", site: "home", match: /paint/i,
     jobs: [
       ["Paint a bedroom", "Paint one bedroom (walls only); paint and rollers are provided."],
-      ["Repaint an outside wall", "Repaint a section of the outside wall of a {place}."],
+      ["Repaint an outside wall", "Repaint a section of the outside wall of a {place}.", undefined, "dry"],
       ["Touch-up painting before move-in", "Patch small holes and touch up the walls of a {place}."],
-      ["Paint a fence and gate", "Sand and paint the fence and the front gate."],
+      ["Paint a fence and gate", "Sand and paint the fence and the front gate.", undefined, "dry"],
     ],
     extras: ["Paint and tools provided.", "Please cover the floor before painting.", "Two coats needed."],
     hours: [3, 8], hourly: 0.25, crew: 0.3,
@@ -407,6 +442,19 @@ export interface GenOptions {
   daysAhead: number;
   /** 0–100: share of gigs written in Tagalog (Philippine gigs). */
   tagalogPct?: number;
+  /**
+   * The weather on a gig's day (scheduledAt, or null for Flexible: today), from
+   * the area's forecast. Without it every day counts as "growing" and "dry".
+   */
+  weather?: (scheduledAt: number | null) => WeatherTag[];
+}
+
+/** How likely a job is on a day with this weather (0: not that day). */
+function weatherWeight(kind: Kind, job: Job, tags: WeatherTag[]): number {
+  if (job[3] && !tags.includes(job[3])) return 0;
+  let w = job[3] ? WEATHER_JOB_BOOST : 1;
+  for (const t of tags) w *= WEATHER_WEIGHT[t]?.[kind.key] ?? 1;
+  return w;
 }
 
 /**
@@ -446,18 +494,34 @@ export function generateGigs(count: number, hosts: GenHost[], skills: string[], 
   }));
   const out: GenGig[] = [];
 
+  const pickDate = (): number | null => {
+    if (Math.random() * 100 < opts.flexiblePct) return null;
+    const d = new Date(today.getTime() + (1 + rnd(Math.max(1, opts.daysAhead))) * 86_400_000);
+    d.setHours(7 + rnd(11), rnd(2) * 30, 0, 0);
+    return d.getTime();
+  };
+
   for (let i = 0; out.length < count && queues.some((q) => q.left.length); i++) {
     const q = queues[i % queues.length];
-    const template = q.left.pop();
-    if (!template) continue;
+    if (!q.left.length) continue;
     const host = q.host;
-    const { skill, kind, job: [rawTitle, rawTask] } = pick(byTemplate.get(template)!);
-    let scheduledAt: number | null = null;
-    if (Math.random() * 100 >= opts.flexiblePct) {
-      const d = new Date(today.getTime() + (1 + rnd(Math.max(1, opts.daysAhead))) * 86_400_000);
-      d.setHours(7 + rnd(11), rnd(2) * 30, 0, 0);
-      scheduledAt = d.getTime();
+    // The day first, then a job that fits its weather (more delivery on a rainy
+    // day, snow shoveling only when it snows). A few days are tried; if none
+    // fits any job left, the host's last job is dropped.
+    let scheduledAt: number | null = null, at = -1;
+    for (let t = 0; t < 3 && at < 0; t++) {
+      scheduledAt = pickDate();
+      const tags = opts.weather?.(scheduledAt) ?? NO_WEATHER;
+      const ws = q.left.map((tp) => Math.max(0, ...byTemplate.get(tp)!.map((o) => weatherWeight(o.kind, o.job, tags))));
+      let r = Math.random() * ws.reduce((a, b) => a + b, 0);
+      if (r > 0) at = ws.findIndex((w) => (r -= w) < 0);
+      if (at < 0 && r > 0) at = ws.length - 1;
     }
+    if (at < 0) { q.left.pop(); continue; }
+    const template = q.left.splice(at, 1)[0];
+    const tags = opts.weather?.(scheduledAt) ?? NO_WEATHER;
+    const fits = byTemplate.get(template)!.filter((o) => weatherWeight(o.kind, o.job, tags) > 0);
+    const { skill, kind, job: [rawTitle, rawTask] } = pick(fits.length ? fits : byTemplate.get(template)!);
     const pi = rnd(PLACES.length);
     const tl = JOBS_TL[rawTitle] && Math.random() * 100 < (opts.tagalogPct ?? 0) ? JOBS_TL[rawTitle] : null;
     const place = tl ? PLACES_TL[pi] : PLACES[pi];
