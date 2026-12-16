@@ -158,7 +158,9 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     layers.current.users?.remove();
     layers.current.users = L.layerGroup(users.map((u) =>
       L.marker([u.lat, u.lng], { icon: L.divIcon({ className: "", html: workerSvg(userColor), iconSize: [22, 22], iconAnchor: [11, 11], tooltipAnchor: [0, -12] }) })
-        .bindTooltip(textEl(`${u.name || "(no name)"}${u.email ? `\n${u.email}` : ""}\nOnline gigworker`), { direction: "top" }),
+        .bindTooltip(textEl(`${u.name || "(no name)"}${u.email ? `\n${u.email}` : ""}\nOnline gigworker`), { direction: "top" })
+        // Click: the details stay open (like the Live Map's popup).
+        .bindPopup(textEl(`Online gigworker\n${u.name || "Unknown User"}\nRole: worker${u.email ? `\nEmail: ${u.email}` : ""}\nCoords: ${u.lat.toFixed(4)}, ${u.lng.toFixed(4)}`)),
     )).addTo(map);
     layers.current.pins?.bringToFront?.();
   }, [L, users, userColor]);

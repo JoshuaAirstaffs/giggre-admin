@@ -6,7 +6,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { APIProvider, AdvancedMarker, ColorScheme, Map, useMap } from "@vis.gl/react-google-maps";
+import { APIProvider, AdvancedMarker, ColorScheme, InfoWindow, Map, useMap } from "@vis.gl/react-google-maps";
 import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
@@ -218,6 +218,9 @@ export default function BulkMap() {
   // Hover a pin: its card; click: the gig opens in the right-side gig panel (posted gigs), or its row in Generate (not posted yet).
   const [hoverPin, setHoverPin] = useState<string | null>(null);
   const [hoverUser, setHoverUser] = useState<string | null>(null);
+  // Clicked gigworker: details in an InfoWindow, like the Live Map.
+  const [pickedUser, setPickedUser] = useState<string | null>(null);
+  const picked = online.users.find((u) => u.id === pickedUser) ?? null;
   const pickPin = (p: MapPin) => {
     ctx?.setFocus(p.id);
     if (p.gigId) ctx?.setOpenGig(p.gigId);
@@ -362,6 +365,12 @@ export default function BulkMap() {
         .bm-legend i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); display: inline-block; }
         .bm-users { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 5; display: inline-flex; align-items: center; gap: 10px; padding: 7px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-surface); box-shadow: 0 6px 24px rgba(0,0,0,.16); font-size: 12.5px; color: var(--text-primary); white-space: nowrap; }
         .bm-users.on { border-color: ${USER_COLOR}; }
+        .bm-user-pop { min-width: 180px; font-family: "DM Sans", sans-serif; color: #334155; font-size: 12px; }
+        .bm-user-pop .st { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 20px; background: ${USER_COLOR}22; color: ${USER_COLOR}; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 6px; }
+        .bm-user-pop .st i { width: 6px; height: 6px; border-radius: 50%; background: ${USER_COLOR}; display: inline-block; }
+        .bm-user-pop b { display: block; font-size: 14px; color: #0f172a; margin-bottom: 6px; line-height: 1.3; }
+        .bm-user-pop .row { display: flex; gap: 8px; margin-top: 3px; }
+        .bm-user-pop .row span { color: #94a3b8; min-width: 44px; }
         .bm-users label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600; }
         .bm-users-n { color: var(--text-secondary); border-left: 1px solid var(--border); padding-left: 10px; }
         .bm-pinwrap { position: relative; cursor: pointer; }
@@ -405,10 +414,10 @@ export default function BulkMap() {
             <SimAreasLayer areas={ctx.simAreas} skip={ctx.activeSimId} drawing={drawing} onPick={ctx.pickSim} />
             <AreaLayer drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} />
             {online.users.map((u) => (
-              <AdvancedMarker key={`u_${u.id}`} position={{ lat: u.lat, lng: u.lng }} anchorLeft="-50%" anchorTop="-50%" zIndex={hoverUser === u.id ? 20 : 0}>
+              <AdvancedMarker key={`u_${u.id}`} position={{ lat: u.lat, lng: u.lng }} anchorLeft="-50%" anchorTop="-50%" zIndex={hoverUser === u.id ? 20 : 0} onClick={() => { setPickedUser(u.id); setHoverUser(null); }}>
                 <div className="bm-pinwrap" onMouseEnter={() => setHoverUser(u.id)} onMouseLeave={() => setHoverUser(null)}>
                   <div dangerouslySetInnerHTML={{ __html: workerSvg(USER_COLOR) }} />
-                  {hoverUser === u.id && (
+                  {hoverUser === u.id && pickedUser !== u.id && (
                     <div className="bm-hover" style={{ width: "auto", minWidth: 150, whiteSpace: "nowrap" }}>
                       <b>{u.name || "(no name)"}</b>
                       {u.email && <div>{u.email}</div>}
@@ -418,6 +427,17 @@ export default function BulkMap() {
                 </div>
               </AdvancedMarker>
             ))}
+            {picked && (
+              <InfoWindow position={{ lat: picked.lat, lng: picked.lng }} pixelOffset={[0, -12]} maxWidth={320} onCloseClick={() => setPickedUser(null)}>
+                <div className="bm-user-pop">
+                  <span className="st"><i />Online gigworker</span>
+                  <b>{picked.name || "Unknown User"}</b>
+                  <div className="row"><span>Role</span>worker</div>
+                  {picked.email && <div className="row"><span>Email</span>{picked.email}</div>}
+                  <div className="row"><span>Coords</span>{picked.lat.toFixed(4)}, {picked.lng.toFixed(4)}</div>
+                </div>
+              </InfoWindow>
+            )}
             {shownPins.map((g) => <PinMarker key={g.id} pin={g} focused={g.id === ctx.focus} hovered={g.id === hoverPin} onHover={setHoverPin} onPick={pickPin} />)}
             {ctx.moving && (
               <AdvancedMarker position={{ lat: ctx.moving.lat, lng: ctx.moving.lng }} draggable zIndex={30} title="Drag to the gig's new spot"
