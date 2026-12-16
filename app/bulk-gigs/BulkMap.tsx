@@ -295,18 +295,6 @@ export default function BulkMap() {
                 </>}
           </div>
         )}
-        <div className="bm-legend">
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
-            <input type="checkbox" checked={showUsers} onChange={(e) => setShowUsers(e.target.checked)} />
-            <i style={{ background: USER_COLOR, borderRadius: 3 }} /> Show online gigworkers
-          </label>
-          {showUsers && (
-            <span>
-              {online.loading ? "Loading…" : online.error ? <span style={{ color: "var(--red)" }}>{online.error}</span>
-                : <>{online.users.length.toLocaleString()} gigworkers online with a location{usersInArea != null && <> · <b>{usersInArea.toLocaleString()}</b> inside the area</>}</>}
-            </span>
-          )}
-        </div>
         {pins.length > 0 && (
           <div className="bm-legend">
             {(Object.keys(PIN_LOOK) as PinState[]).filter((s) => counts[s]).map((s) => (
@@ -337,6 +325,11 @@ export default function BulkMap() {
         .bm-legend { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--text-secondary); border-top: 1px solid var(--border); padding-top: 8px; }
         .bm-legend span { display: inline-flex; align-items: center; gap: 6px; }
         .bm-legend i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); display: inline-block; }
+        .bm-users { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 5; display: inline-flex; align-items: center; gap: 10px; padding: 7px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-surface); box-shadow: 0 6px 24px rgba(0,0,0,.16); font-size: 12.5px; color: var(--text-primary); white-space: nowrap; }
+        .bm-users.on { border-color: ${USER_COLOR}; }
+        .bm-users label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600; }
+        .bm-users i { width: 10px; height: 10px; border-radius: 3px; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); display: inline-block; }
+        .bm-users-n { color: var(--text-secondary); border-left: 1px solid var(--border); padding-left: 10px; }
         .bm-link { align-self: flex-start; font: inherit; font-size: 11.5px; color: var(--blue); background: none; border: 0; padding: 0; cursor: pointer; margin-top: 2px; }
         /* New gig: glows for 2 s, then a normal pin. */
         .bm-glow-new { animation: bm-glow-new 2s ease-out; transform-origin: bottom center; }
@@ -386,6 +379,20 @@ export default function BulkMap() {
       )}
 
       {slot ? createPortal(tools, slot) : tools}
+
+      {/* Online gigworkers: on the map itself, always there (top middle). */}
+      <div className={`bm-users${showUsers ? " on" : ""}`}>
+        <label>
+          <input type="checkbox" checked={showUsers} onChange={(e) => setShowUsers(e.target.checked)} />
+          <i style={{ background: USER_COLOR }} /> Show online gigworkers
+        </label>
+        {showUsers && (
+          <span className="bm-users-n">
+            {online.loading ? "Loading…" : online.error ? <span style={{ color: "var(--red)" }}>{online.error}</span>
+              : <><b>{online.users.length.toLocaleString()}</b> online{usersInArea != null && <> · <b>{usersInArea.toLocaleString()}</b> in the area</>}</>}
+          </span>
+        )}
+      </div>
     </div>
   );
 }
