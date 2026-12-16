@@ -16,6 +16,8 @@ import OsmMap from "./OsmMap";
 import { useOnlineUsers } from "./onlineWorkers";
 
 const USER_COLOR = "#7c3aed";
+/** The pin being dragged to a gig's new spot. */
+const MOVE_COLOR = "#db2777";
 
 const API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? "";
 const MAP_ID = process.env.NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID || "DEMO_MAP_ID";
@@ -227,6 +229,9 @@ export default function BulkMap() {
     for (const p of simPins ?? []) m.set(p.id, p);
     return [...m.values()];
   }, [batch, posted, simPins]);
+  // A gig being moved (gig panel): its draggable pin stands in for its normal one.
+  const movingId = ctx?.moving?.id;
+  const shownPins = useMemo(() => (movingId ? pins.filter((p) => p.gigId !== movingId) : pins), [pins, movingId]);
   const counts = useMemo(() => {
     const c: Partial<Record<PinState, number>> = {};
     for (const p of pins) c[p.state] = (c[p.state] ?? 0) + 1;
@@ -360,6 +365,8 @@ export default function BulkMap() {
         .bm-users i { width: 10px; height: 10px; border-radius: 3px; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); display: inline-block; }
         .bm-users-n { color: var(--text-secondary); border-left: 1px solid var(--border); padding-left: 10px; }
         .bm-pinwrap { position: relative; cursor: pointer; }
+        .bm-move { display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: grab; }
+        .bm-move span, .bm-move-tip { font-size: 11.5px; font-weight: 600; color: #fff; background: ${MOVE_COLOR}; padding: 3px 8px; border-radius: 6px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
         .bm-hover { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); width: 240px; padding: 9px 11px; border-radius: 10px;
           background: var(--bg-surface); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0,0,0,.22); font-size: 12px; line-height: 1.4; color: var(--text-secondary); white-space: normal; pointer-events: none; }
         .bm-hover b { display: block; font-size: 13px; color: var(--text-primary); margin-bottom: 2px; }
@@ -402,12 +409,18 @@ export default function BulkMap() {
                 <div className="bm-pin" style={{ background: USER_COLOR, borderRadius: 3 }} />
               </AdvancedMarker>
             ))}
-            {pins.map((g) => <PinMarker key={g.id} pin={g} focused={g.id === ctx.focus} hovered={g.id === hoverPin} onHover={setHoverPin} onPick={pickPin} />)}
+            {shownPins.map((g) => <PinMarker key={g.id} pin={g} focused={g.id === ctx.focus} hovered={g.id === hoverPin} onHover={setHoverPin} onPick={pickPin} />)}
+            {ctx.moving && (
+              <AdvancedMarker position={{ lat: ctx.moving.lat, lng: ctx.moving.lng }} draggable zIndex={30} title="Drag to the gig's new spot"
+                onDragEnd={(e) => { const p = e.latLng; if (p && ctx.moving) ctx.setMoving({ ...ctx.moving, lat: p.lat(), lng: p.lng() }); }}>
+                <div className="bm-move"><span>Drag to the new spot</span><div dangerouslySetInnerHTML={{ __html: pinSvg(MOVE_COLOR, true) }} /></div>
+              </AdvancedMarker>
+            )}
           </Map>
         </APIProvider>
       ) : (
         // No Google key (local testing): OpenStreetMap instead, same tools.
-        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={pins} simAreas={ctx.simAreas} skipArea={ctx.activeSimId} onPickSim={ctx.pickSim} users={online.users} userColor={USER_COLOR} focus={ctx.focus} onPick={(id) => { const p = pins.find((x) => x.id === id); if (p) pickPin(p); }} />
+        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={shownPins} moving={ctx.moving} onMoved={(p) => ctx.moving && ctx.setMoving({ ...ctx.moving, ...p })} moveColor={MOVE_COLOR} simAreas={ctx.simAreas} skipArea={ctx.activeSimId} onPickSim={ctx.pickSim} users={online.users} userColor={USER_COLOR} focus={ctx.focus} onPick={(id) => { const p = pins.find((x) => x.id === id); if (p) pickPin(p); }} />
       )}
 
       {slot ? createPortal(tools, slot) : tools}

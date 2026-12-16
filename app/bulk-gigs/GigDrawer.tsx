@@ -7,7 +7,7 @@
 // and nobody applied or was hired; skill and workers can't change.
 
 import { useEffect, useState } from "react";
-import { Loader2, Pencil, X } from "lucide-react";
+import { Loader2, MapPin, Pencil, X } from "lucide-react";
 import { toast } from "@/components/ui/Toaster";
 import { auth } from "@/lib/firebase";
 import { readApiJson } from "@/lib/apiResponse";
@@ -16,6 +16,8 @@ import { useAuth } from "@/context/AuthContext";
 import type { EditCheck, EditRow, EditableGig } from "@/lib/bulkEdit";
 import { payText, useMapArea, whenText } from "./mapArea";
 import { zoneOffsetMin } from "./simEngine";
+import { HAS_GOOGLE_KEY, osmAddressesAt } from "./osmFallback";
+import type { GenPlace } from "@/app/api/admin/bulk-gigs/places/route";
 
 interface Loaded {
   gig: EditableGig;
@@ -59,7 +61,22 @@ async function call<T extends object>(body: object, zone?: string): Promise<T> {
   return data;
 }
 
-type Form = { title: string; description: string; experience: string; payType: string; amount: string; hours: string; flexible: boolean; when: string; address: string };
+type Form = { title: string; description: string; experience: string; payType: string; amount: string; hours: string; flexible: boolean; when: string; address: string;
+  /** The new spot, after Move on map (null: the gig's own spot). */
+  lat: number | null; lng: number | null };
+
+/** The street address at a spot (Google through the places route, or OpenStreetMap on the test map); null if none. */
+async function addressAt(pt: { lat: number; lng: number }): Promise<string | null> {
+  if (!HAS_GOOGLE_KEY) return (await osmAddressesAt([pt]))[0]?.address ?? null;
+  const token = await auth.currentUser?.getIdToken();
+  const res = await fetch("/api/admin/bulk-gigs/places", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ points: [pt] }),
+  });
+  const data = await readApiJson<{ places?: (GenPlace | null)[] }>(res);
+  return res.ok ? data.places?.[0]?.address ?? null : null;
+}
 
 export default function GigDrawer() {
   const ctx = useMapArea();
@@ -70,6 +87,21 @@ export default function GigDrawer() {
   const [form, setForm] = useState<Form | null>(null);
   const [saving, setSaving] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
+  const [looking, setLooking] = useState(false);
+
+  // The moving pin was dropped: the form takes the new spot and looks up its address.
+  const moving = ctx?.moving ?? null;
+  useEffect(() => {
+    if (!moving || !form || (moving.lat === form.lat && moving.lng === form.lng)) return;
+    const pt = { lat: moving.lat, lng: moving.lng };
+    if (form.lat == null && data?.gig.lat === pt.lat && data?.gig.lng === pt.lng) return; // not moved yet
+    setForm((f) => (f ? { ...f, ...pt } : f));
+    setLooking(true);
+    addressAt(pt)
+      .then((a) => setForm((f) => (f && f.lat === pt.lat && f.lng === pt.lng ? { ...f, address: a ?? "" } : f)))
+      .catch(() => setForm((f) => (f && f.lat === pt.lat ? { ...f, address: "" } : f)))
+      .finally(() => setLooking(false));
+  }, [moving?.lat, moving?.lng]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = async (gigId: string) => {
     setError(null);
@@ -78,11 +110,13 @@ export default function GigDrawer() {
   };
   useEffect(() => {
     setData(null); setForm(null); setProblems([]);
+    ctx?.setMoving(null);
     if (id) load(id);
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!ctx) return null;
-  const close = () => ctx.setOpenGig(null);
+  const stopMoving = () => ctx.setMoving(null);
+  const close = () => { stopMoving(); ctx.setOpenGig(null); };
   const g = data?.gig;
   const zone = g ? zoneOf(g) : "Asia/Manila";
 
@@ -92,7 +126,7 @@ export default function GigDrawer() {
     setForm({
       title: g.title, description: g.description, experience: g.experience, payType: g.payType, amount: String(g.amount),
       hours: g.hours == null ? "" : String(g.hours), flexible: g.scheduledAt == null,
-      when: g.scheduledAt == null ? "" : toInput(g.scheduledAt, zone), address: g.address,
+      when: g.scheduledAt == null ? "" : toInput(g.scheduledAt, zone), address: g.address, lat: null, lng: null,
     });
   };
 
@@ -106,15 +140,16 @@ export default function GigDrawer() {
       experience: form.experience, payType: form.payType, amount: form.amount.trim(), hours: form.hours.trim(),
       scheduledAt: when == null ? "" : new Date(when).toISOString(), scheduleText: form.when,
       address: form.address.trim(),
-      // Same address: the gig's exact spot stays; a new address is looked up.
-      lat: form.address.trim() === g.address && g.lat != null ? String(g.lat) : "",
-      lng: form.address.trim() === g.address && g.lng != null ? String(g.lng) : "",
+      // Moved on the map: that spot (its address as looked up, or the map's own).
+      // Same address: the gig's exact spot stays. A typed new address is looked up.
+      lat: form.lat != null ? String(form.lat) : form.address.trim() === g.address && g.lat != null ? String(g.lat) : "",
+      lng: form.lng != null ? String(form.lng) : form.address.trim() === g.address && g.lng != null ? String(g.lng) : "",
     };
     setSaving(true); setProblems([]);
     try {
       const { check } = await call<{ check: EditCheck }>({ action: "check", row }, zone);
       if (check.errors.length) { setProblems(check.errors); return; }
-      if (!check.changes.length) { toast.info("Nothing changed"); setForm(null); return; }
+      if (!check.changes.length) { toast.info("Nothing changed"); setForm(null); stopMoving(); return; }
       const res = await call<{ check: EditCheck }>({ action: "save", row, resolved: check.resolved ?? null }, zone);
       if (!res.check.saved) { setProblems(res.check.errors.length ? res.check.errors : ["Save failed."]); return; }
       toast.success("Gig saved", check.changes.map((c) => c.label).join(", "));
@@ -128,6 +163,7 @@ export default function GigDrawer() {
         }).catch(() => {});
       }
       setForm(null);
+      stopMoving();
       await load(g.id);
       ctx.gigEdited(g.id);
     } catch (e: any) {
@@ -198,7 +234,21 @@ export default function GigDrawer() {
               </div>
               <label className="gd-check"><input type="checkbox" checked={form.flexible} onChange={(e) => set("flexible", e.target.checked)} /> Flexible (no date)</label>
               {!form.flexible && <label>Date and time ({zoneName(zone)})<input type="datetime-local" value={form.when} onChange={(e) => set("when", e.target.value)} /></label>}
-              <label>Address<input value={form.address} onChange={(e) => set("address", e.target.value)} /></label>
+              <label>Address
+                <div style={{ display: "flex", gap: 6 }}>
+                  <input style={{ flex: 1, minWidth: 0 }} value={looking ? "Looking up the address…" : form.address} disabled={looking} onChange={(e) => set("address", e.target.value)} />
+                  {moving ? (
+                    <button type="button" className="gd-btn" onClick={stopMoving} title="Stop moving the pin">Done</button>
+                  ) : (
+                    <button type="button" className="gd-btn" disabled={g.lat == null && form.lat == null}
+                      onClick={() => ctx.setMoving({ id: g.id, lat: form.lat ?? g.lat!, lng: form.lng ?? g.lng! })} title="Drag the gig's pin to a new spot on the map">
+                      <MapPin size={13} /> Move on map
+                    </button>
+                  )}
+                </div>
+              </label>
+              {moving && <span className="gd-note" style={{ borderColor: "#db2777" }}>Drag the <b style={{ color: "#db2777" }}>pink pin</b> on the map to the gig&apos;s new spot. The address fills in by itself.</span>}
+              {form.lat != null && !moving && <span style={{ fontSize: 11.5 }}>New spot: {form.lat.toFixed(5)}, {form.lng!.toFixed(5)}</span>}
               <span style={{ fontSize: 11.5 }}>Skill ({g.skill}) and workers needed ({g.workers}) can&apos;t be changed. A new address is looked up on the map.</span>
               {problems.length > 0 && <ul className="gd-err">{problems.map((p, i) => <li key={i}>{p}</li>)}</ul>}
             </div>
@@ -228,8 +278,8 @@ export default function GigDrawer() {
         <div className="gd-foot">
           {form ? (
             <>
-              <button type="button" className="gd-btn primary" disabled={saving} onClick={save}>{saving ? <Loader2 size={13} className="wb-spin" /> : null} Save</button>
-              <button type="button" className="gd-btn" disabled={saving} onClick={() => { setForm(null); setProblems([]); }}>Cancel</button>
+              <button type="button" className="gd-btn primary" disabled={saving || looking} onClick={save}>{saving ? <Loader2 size={13} className="wb-spin" /> : null} Save</button>
+              <button type="button" className="gd-btn" disabled={saving} onClick={() => { setForm(null); setProblems([]); stopMoving(); }}>Cancel</button>
             </>
           ) : (
             <button type="button" className="gd-btn primary" disabled={!!data.locked} title={data.locked ?? "Edit this gig"} onClick={startEdit}><Pencil size={13} /> Edit</button>

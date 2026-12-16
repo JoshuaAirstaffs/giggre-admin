@@ -102,6 +102,9 @@ interface MapAreaValue {
   /** A gig was edited in the gig panel: simulations showing it reload their gigs (pin text). */
   editedGig: { id: string; n: number } | null;
   gigEdited: (id: string) => void;
+  /** A gig being moved on the map (gig panel → Move on map): a draggable pin at lat/lng, by gig ID. */
+  moving: { id: string; lat: number; lng: number } | null;
+  setMoving: (m: { id: string; lat: number; lng: number } | null) => void;
 }
 
 
@@ -120,6 +123,7 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const [focus, setFocus] = useState<string | null>(null);
   const [openGig, setOpenGig] = useState<string | null>(null);
   const [editedGig, setEditedGig] = useState<{ id: string; n: number } | null>(null);
+  const [moving, setMoving] = useState<{ id: string; lat: number; lng: number } | null>(null);
   const gigEdited = (id: string) => setEditedGig((e) => ({ id, n: (e?.n ?? 0) + 1 }));
   const [hostPool, setHostPool] = useState<PoolHost[] | null>(null);
   const [chosenHosts, setChosenHosts] = useState<string[]>([]);
@@ -135,7 +139,7 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const postedRef = useRef<PostedFn>(() => {});
   const posted$ = useRef({ emit: ((ids, places) => postedRef.current(ids, places)) as PostedFn, on: (fn: PostedFn) => { postedRef.current = fn; } }).current;
   const hostApi = useRef({ use: (ids: string[]) => useHostsRef.current(ids), set: (fn: (ids: string[]) => void) => { useHostsRef.current = fn; } }).current;
-  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus, openGig, setOpenGig, editedGig, gigEdited,
+  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus, openGig, setOpenGig, editedGig, gigEdited, moving, setMoving,
     hostPool, setHostPool, chosenHosts, setChosenHosts, hostsBusy, setHostsBusy, hostApi, activeSimId, setActiveSimId, simPins, setSimPins, simAreas, setSimAreas, pickedSim, pickSim, posted$ }}>{children}</Ctx.Provider>;
 }
 
