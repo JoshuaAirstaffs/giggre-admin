@@ -4,6 +4,8 @@
 //                                                  and their editable gigs
 //   { action: "check", row: EditRow }            → what would change, or why it can't
 //   { action: "save",  row: EditRow, resolved? } → re-checks, then saves in a transaction
+//   { action: "get",   gigId }                   → one gig with its current values, status and
+//                                                  why it can't be edited (or null): the map's gig panel
 //
 // Same rule as the app's edit screen (edit_gig.dart canEditGig): a gig can only
 // be edited while it's open, slots aren't closed, nobody applied, nobody is
@@ -315,6 +317,23 @@ export async function POST(req: NextRequest) {
         hosts.push({ query: q, host, editable: mine.length, locked: snap.size - mine.length });
       }
       return NextResponse.json({ ok: true, hosts, gigs });
+    }
+
+    if (action === "get") {
+      const gigId = typeof body?.gigId === "string" && ID_RE.test(body.gigId) ? body.gigId : null;
+      if (!gigId) return NextResponse.json({ error: "Missing gig." }, { status: 400 });
+      const { snap, data, hasWorkers } = await loadGig(gigId);
+      if (!snap.exists || !data) return NextResponse.json({ error: "Gig not found. It may have been deleted." }, { status: 404 });
+      const h = (await adminDb.doc(`users/${data.hostId}`).get()).data() ?? {};
+      const gig = sheetGig(gigId, data, { id: String(data.hostId ?? ""), name: String(h.name ?? data.hostName ?? ""), email: String(h.email ?? "") });
+      return NextResponse.json({
+        ok: true, gig,
+        status: String(data.status ?? ""),
+        applicants: Array.isArray(data.applicants) ? data.applicants.length : 0,
+        filled: Number(data.filledSlotCount ?? 0) || 0,
+        createdAt: millis(data.createdAt),
+        locked: notEditable(data, hasWorkers),
+      });
     }
 
     if (action === "check" || action === "save") {

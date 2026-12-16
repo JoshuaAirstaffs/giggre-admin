@@ -6,7 +6,7 @@
 // finished area to adjust it, generated gigs as pins.
 
 import { useEffect, useRef, useState } from "react";
-import { PIN_LOOK, type SimArea, panelCover, pinSvg, pinText, type MapPin, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
+import { PIN_LOOK, type SimArea, panelCover, pinSvg, pinText, workerSvg, type MapPin, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
 import { loadLeaflet } from "./osmFallback";
 
 const AREA_COLOR = "#2563eb";
@@ -37,14 +37,20 @@ interface Props {
   userColor: string;
   focus: string | null;
   onPick: (id: string) => void;
+  /** A gig being moved: a draggable pin; `onMoved` gets where it was dropped. */
+  moving: { id: string; lat: number; lng: number } | null;
+  onMoved: (p: LatLng) => void;
+  moveColor: string;
 }
 
-export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, simAreas, skipArea, onPickSim, users, userColor, focus, onPick }: Props) {
+export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, simAreas, skipArea, onPickSim, users, userColor, focus, onPick, moving, onMoved, moveColor }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [L, setL] = useState<any>(null);
   const [error, setError] = useState("");
   const mapRef = useRef<any>(null);
-  const layers = useRef<{ draft?: any; area?: any; pins?: any; circle?: any; users?: any; sims?: any }>({});
+  const layers = useRef<{ draft?: any; area?: any; pins?: any; circle?: any; users?: any; sims?: any; move?: any }>({});
+  const movedRef = useRef(onMoved);
+  movedRef.current = onMoved;
   const markers = useRef<Map<string, any>>(new Map());
   const pickSimRef = useRef(onPickSim);
   pickSimRef.current = onPickSim;
@@ -151,8 +157,8 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     if (!map || !L) return;
     layers.current.users?.remove();
     layers.current.users = L.layerGroup(users.map((u) =>
-      L.circleMarker([u.lat, u.lng], { radius: 4, weight: 1, color: "#fff", fillColor: userColor, fillOpacity: 0.9 })
-        .bindTooltip(textEl(`Online gigworker: ${u.name || u.email}`)),
+      L.marker([u.lat, u.lng], { icon: L.divIcon({ className: "", html: workerSvg(userColor), iconSize: [22, 22], iconAnchor: [11, 11], tooltipAnchor: [0, -12] }) })
+        .bindTooltip(textEl(`${u.name || "(no name)"}${u.email ? `\n${u.email}` : ""}\nOnline gigworker`), { direction: "top" }),
     )).addTo(map);
     layers.current.pins?.bringToFront?.();
   }, [L, users, userColor]);
@@ -175,6 +181,21 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     })).addTo(map);
     if (focus) markers.current.get(focus)?.openTooltip();
   }, [L, pins, focus]);
+
+  // Moving a gig: a draggable pin (made once per move, so dragging isn't interrupted).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !L) return;
+    layers.current.move?.remove();
+    layers.current.move = undefined;
+    if (!moving) return;
+    const m = L.marker([moving.lat, moving.lng], {
+      draggable: true, autoPan: true, zIndexOffset: 2000,
+      icon: L.divIcon({ className: "", html: pinSvg(moveColor, true), iconSize: [34, 46], iconAnchor: [17, 46], tooltipAnchor: [0, -42] }),
+    }).bindTooltip(textEl("Drag to the new spot"), { direction: "top", permanent: true, className: "bm-move-tip" });
+    m.on("dragend", () => { const p = m.getLatLng(); movedRef.current({ lat: p.lat, lng: p.lng }); });
+    layers.current.move = m.addTo(map);
+  }, [L, moving?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A picked gig comes into view, beside the settings panel when it's open.
   useEffect(() => {

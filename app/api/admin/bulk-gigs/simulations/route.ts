@@ -16,6 +16,8 @@
 //                                                     runner never make the same change twice)
 //   POST { action: "expire", id }                   → { sim, expired } (dated gigs whose time is over and
 //                                                     nobody took: status "expired", like lib/runExpiry.ts)
+//   POST { action: "crowdGet" | "crowdSet", id, crowd } → { crowd } | { ok } (where people are in the
+//                                                     area, gig_simulations/{id}/cache/crowd; see crowd.ts)
 //
 // The gigs themselves are created and deleted through the existing Bulk Open
 // Gigs routes (/api/admin/bulk-gigs, host-gigs "delete"), with their checks.
@@ -23,6 +25,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { SYSTEM_ACTOR, isSystemCall, newRunnerKey, runnerInfo } from "./system";
+import { isDue } from "@/app/bulk-gigs/simTiming";
 
 const COL = "gig_simulations";
 const MAX_POINTS = 200;
@@ -31,11 +34,31 @@ const MAX_GIGS = 2000;
 export interface SimSettings {
   /** Number of gigs the simulation keeps near. */
   target: number;
-  /** Minutes between changes. */
+  /** The interval, in minutes: each one draws new go / come numbers (e.g. 1440 = 24 h). */
   everyMin: number;
-  /** Gigs that go or come in one change (random between these). */
-  changeMin: number;
-  changeMax: number;
+  /** How the card shows the interval. */
+  everyUnit: "min" | "hr";
+  /** Gigs that go (as if taken) in one interval: random between these. */
+  goMin: number;
+  goMax: number;
+  /** Gigs that come in one interval: random between these. */
+  comeMin: number;
+  comeMax: number;
+  /** Minutes between small steps (1–60, default 2). */
+  stepMin: number;
+  /** Gigs that go / come per step (default 2 / 2; bigger only if the interval would end first). */
+  stepGo: number;
+  stepCome: number;
+}
+
+/** This interval's numbers and how far the steps got. */
+export interface SimCycle {
+  /** ms */
+  startedAt: number;
+  go: number;
+  come: number;
+  gone: number;
+  came: number;
 }
 
 export interface Simulation {
@@ -53,6 +76,8 @@ export interface Simulation {
   lastTickAt: number | null;
   /** What the last change did, e.g. "-4" or "+3". */
   lastChange: string | null;
+  /** The interval now under way (null: a new one starts at the next step). */
+  cycle: SimCycle | null;
   createdAt: number | null;
   createdBy: { uid: string; name: string };
 }
@@ -63,6 +88,12 @@ export interface SimGig {
   status: string;
   title: string;
   hostId: string;
+  hostName: string;
+  amount: number;
+  currencyCode: string;
+  payType: string;
+  /** ms, null for Flexible */
+  scheduledAt: number | null;
   address: string;
   lat: number | null;
   lng: number | null;
@@ -109,16 +140,36 @@ function cleanArea(v: unknown): { lat: number; lng: number }[] | null {
   return out.every((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180) ? out : null;
 }
 
+const DEFAULT_SETTINGS: SimSettings = { target: 30, everyMin: 24 * 60, everyUnit: "hr", goMin: 5, goMax: 15, comeMin: 5, comeMax: 15, stepMin: 2, stepGo: 2, stepCome: 2 };
+
 function cleanSettings(v: any, base?: SimSettings): SimSettings {
-  const b = base ?? { target: 30, everyMin: 10, changeMin: 1, changeMax: 6 };
-  const changeMin = num(v?.changeMin, 1, 500, b.changeMin);
+  // Simulations made before gradual steps had one "change by min–max" range: it becomes both ranges.
+  const old = v && v.goMin == null && v.changeMin != null ? { goMin: v.changeMin, goMax: v.changeMax, comeMin: v.changeMin, comeMax: v.changeMax } : {};
+  v = { ...old, ...v };
+  const b = base ?? DEFAULT_SETTINGS;
+  const goMin = num(v.goMin, 0, MAX_GIGS, b.goMin);
+  const comeMin = num(v.comeMin, 0, MAX_GIGS, b.comeMin);
   return {
-    target: num(v?.target, 1, MAX_GIGS, b.target),
-    everyMin: num(v?.everyMin, 1, 24 * 60, b.everyMin),
-    changeMin,
-    changeMax: Math.max(changeMin, num(v?.changeMax, 1, 500, b.changeMax)),
+    target: num(v.target, 1, MAX_GIGS, b.target),
+    everyMin: num(v.everyMin, 1, 30 * 24 * 60, b.everyMin),
+    everyUnit: v.everyUnit === "min" || v.everyUnit === "hr" ? v.everyUnit : v.everyMin != null && v.everyMin % 60 ? "min" : b.everyUnit,
+    goMin, goMax: Math.max(goMin, num(v.goMax, 0, MAX_GIGS, b.goMax)),
+    comeMin, comeMax: Math.max(comeMin, num(v.comeMax, 0, MAX_GIGS, b.comeMax)),
+    stepMin: num(v.stepMin, 1, 60, b.stepMin),
+    stepGo: num(v.stepGo, 0, 500, b.stepGo),
+    stepCome: num(v.stepCome, 0, 500, b.stepCome),
   };
 }
+
+function cleanCycle(v: any): SimCycle | null {
+  if (!v || typeof v !== "object") return null;
+  const n = (x: unknown) => num(x, 0, 100_000, 0);
+  const startedAt = Number(v.startedAt);
+  return Number.isFinite(startedAt) && startedAt > 0 ? { startedAt, go: n(v.go), come: n(v.come), gone: n(v.gone), came: n(v.came) } : null;
+}
+
+/** Where a simulation keeps its crowded-places map (crowd.ts), apart from the doc the list reads. */
+const crowdDoc = (id: string) => adminDb.doc(`${COL}/${id}/cache/crowd`);
 
 function toSim(id: string, d: FirebaseFirestore.DocumentData): Simulation {
   const ms = (t: any) => (t && typeof t.toMillis === "function" ? t.toMillis() : typeof t === "number" ? t : null);
@@ -134,6 +185,7 @@ function toSim(id: string, d: FirebaseFirestore.DocumentData): Simulation {
     running: d.running === true,
     lastTickAt: ms(d.lastTickAt),
     lastChange: d.lastChange ?? null,
+    cycle: cleanCycle(d.cycle),
     createdAt: ms(d.createdAt),
     createdBy: { uid: String(d.createdBy?.uid ?? ""), name: String(d.createdBy?.name ?? "") },
   };
@@ -185,7 +237,7 @@ export async function POST(req: NextRequest) {
         hostIds: ids(s.hostIds).slice(0, 300),
         gigIds: ids(s.gigIds).slice(0, MAX_GIGS),
         settings: cleanSettings(s.settings),
-        running: false, lastTickAt: null, lastChange: null,
+        running: false, lastTickAt: null, lastChange: null, cycle: null,
         createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
         createdBy: { uid: who.uid, name: who.name },
         });
@@ -208,7 +260,9 @@ export async function POST(req: NextRequest) {
         upd.area = area; // the country never changes
       }
       if (p.hostIds !== undefined) upd.hostIds = ids(p.hostIds).slice(0, 300);
-      if (p.settings !== undefined) upd.settings = cleanSettings(p.settings, toSim(cur.id, cur.data()!).settings);
+      // New settings: a new interval starts at the next step, with the new numbers.
+      if (p.settings !== undefined) { upd.settings = cleanSettings(p.settings, toSim(cur.id, cur.data()!).settings); upd.cycle = null; }
+      if (p.cycle !== undefined) upd.cycle = cleanCycle(p.cycle);
       if (typeof p.running === "boolean") upd.running = p.running;
       if (p.tick === true) upd.lastTickAt = FieldValue.serverTimestamp();
       if (typeof p.lastChange === "string") upd.lastChange = p.lastChange.slice(0, 40);
@@ -227,6 +281,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "delete") {
+      await crowdDoc(doc.id).delete().catch(() => {});
       await doc.delete();
       return NextResponse.json({ ok: true });
     }
@@ -236,8 +291,7 @@ export async function POST(req: NextRequest) {
         const cur = await tx.get(doc);
         if (!cur.exists) return false;
         const sim = toSim(cur.id, cur.data()!);
-        // A few seconds early is fine (the scheduler and the page don't tick exactly on time).
-        const due = sim.running && (!sim.lastTickAt || Date.now() - sim.lastTickAt >= sim.settings.everyMin * 60_000 - 5_000);
+        const due = isDue(sim);
         if (due) tx.update(doc, { lastTickAt: Timestamp.now() });
         return due;
       });
@@ -282,6 +336,22 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ sim: toSim(doc.id, (await doc.get()).data()!), expired: over.map((g) => g.id) });
     }
 
+    // The crowded-places map of the area (where people are), so the runner doesn't look it up every time.
+    if (action === "crowdGet") {
+      const c = (await crowdDoc(doc.id).get()).data();
+      return NextResponse.json({ crowd: c?.crowd ?? null });
+    }
+    if (action === "crowdSet") {
+      const c = body?.crowd;
+      if (!c || typeof c.areaKey !== "string" || !Array.isArray(c.cells) || c.cells.length > 400) return NextResponse.json({ error: "Invalid crowd map." }, { status: 400 });
+      const cells = c.cells.slice(0, 400).map((x: any) => ({
+        n: num(x?.n, 0, 10_000_000, 0),
+        p: Array.isArray(x?.p) ? x.p.slice(0, 80).map(Number).filter(Number.isFinite) : [],
+      }));
+      await crowdDoc(doc.id).set({ crowd: { areaKey: c.areaKey.slice(0, 20_000), at: Date.now(), from: c.from === "landmarks" ? "landmarks" : "buildings", cells } });
+      return NextResponse.json({ ok: true });
+    }
+
     if (action === "gigs") {
       const cur = await doc.get();
       if (!cur.exists) return NextResponse.json({ error: "Simulation not found." }, { status: 404 });
@@ -298,6 +368,9 @@ export async function POST(req: NextRequest) {
           const loc = x?.location ?? g.location;
           gigs.push({
             id: s.id, exists: s.exists, status: String(g.status ?? ""), title: String(g.title ?? ""), hostId: String(g.hostId ?? ""),
+            hostName: String(g.hostName ?? ""),
+            amount: Number(g.ratePerSlot ?? g.budget ?? 0) || 0, currencyCode: String(g.currencyCode ?? ""), payType: String(g.payType ?? "flat"),
+            scheduledAt: typeof g.scheduledDate?.toMillis === "function" ? g.scheduledDate.toMillis() : null,
             address: String(x?.address ?? g.address ?? ""),
             lat: typeof loc?.latitude === "number" ? loc.latitude : null,
             lng: typeof loc?.longitude === "number" ? loc.longitude : null,

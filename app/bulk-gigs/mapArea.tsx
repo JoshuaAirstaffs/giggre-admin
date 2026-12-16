@@ -22,6 +22,10 @@ export const recommendedHosts = (gigs: number, available: number) => Math.max(1,
 /** A gig on the map: the generated batch, plus every gig posted from this page. */
 export type PinState = "ready" | "posting" | "posted" | "duplicate" | "failed";
 export interface MapPin { id: string; lat: number; lng: number; title: string; host: string; address: string; state: PinState; gigId?: string; note?: string;
+  /** e.g. "₱800" or "$25/hr" */
+  pay?: string;
+  /** e.g. "Dec 20, 9:30 AM" (in the gig's country) or "Flexible" */
+  when?: string;
   /** A simulation change just now: "new" glows, "gone" glows red and then disappears. */
   flash?: "new" | "gone" }
 
@@ -41,9 +45,26 @@ export function pinSvg(color: string, big = false): string {
     + `<circle cx="11" cy="11" r="3.8" fill="#fff"/></svg>`;
 }
 
+/**
+ * An online gigworker on the map: a round badge with a person in it, so it
+ * never looks like a host's gig pin (a pointed pin). Centre = their spot.
+ */
+export function workerSvg(color: string, size = 22): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 22 22" style="display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))">`
+    + `<circle cx="11" cy="11" r="10" fill="${color}" stroke="#fff" stroke-width="1.6"/>`
+    + `<circle cx="11" cy="8.2" r="3.2" fill="#fff"/><path d="M5.2 16.6c.9-2.9 3.2-4.4 5.8-4.4s4.9 1.5 5.8 4.4" fill="#fff"/></svg>`;
+}
+
 /** Tooltip text for a pin. */
 export const pinText = (p: MapPin) =>
-  `${p.title}\n${p.host}\n${p.address}\n${PIN_LOOK[p.state].label}${p.gigId ? ` · Gig ID ${p.gigId}` : ""}${p.note ? ` · ${p.note}` : ""}`;
+  `${p.title}\n${[p.pay, p.when].filter(Boolean).join(" · ")}${p.pay || p.when ? "\n" : ""}${p.host}\n${p.address}\n${PIN_LOOK[p.state].label}${p.note ? ` · ${p.note}` : ""}${p.gigId ? "\nClick to view or edit" : ""}`;
+
+/** Pay as shown on a pin. */
+export const payText = (amount: number, currencyCode: string, payType: string) =>
+  `${currencyCode === "PHP" ? "₱" : currencyCode === "USD" ? "$" : `${currencyCode} `}${amount.toLocaleString()}${payType === "hourly" ? "/hr" : ""}`;
+/** A gig's date and time in a time zone, or "Flexible". */
+export const whenText = (ms: number | null | undefined, zone?: string) =>
+  ms == null ? "Flexible" : new Date(ms).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: zone });
 
 interface MapAreaValue {
   country: GenCountry;
@@ -85,6 +106,15 @@ interface MapAreaValue {
   /** The gig picked in the table or on the map (highlighted on both). */
   focus: string | null;
   setFocus: (id: string | null) => void;
+  /** A posted gig opened in the right-side gig panel (view / edit), by gig ID. */
+  openGig: string | null;
+  setOpenGig: (id: string | null) => void;
+  /** A gig was edited in the gig panel: simulations showing it reload their gigs (pin text). */
+  editedGig: { id: string; n: number } | null;
+  gigEdited: (id: string) => void;
+  /** A gig being moved on the map (gig panel → Move on map): a draggable pin at lat/lng, by gig ID. */
+  moving: { id: string; lat: number; lng: number } | null;
+  setMoving: (m: { id: string; lat: number; lng: number } | null) => void;
 }
 
 
@@ -101,6 +131,10 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const addPosted = (p: MapPin) => setPosted((m) => new Map(m).set(p.id, p));
   const clearPosted = () => setPosted(new Map());
   const [focus, setFocus] = useState<string | null>(null);
+  const [openGig, setOpenGig] = useState<string | null>(null);
+  const [editedGig, setEditedGig] = useState<{ id: string; n: number } | null>(null);
+  const [moving, setMoving] = useState<{ id: string; lat: number; lng: number } | null>(null);
+  const gigEdited = (id: string) => setEditedGig((e) => ({ id, n: (e?.n ?? 0) + 1 }));
   const [hostPool, setHostPool] = useState<PoolHost[] | null>(null);
   const [chosenHosts, setChosenHosts] = useState<string[]>([]);
   const [hostsBusy, setHostsBusy] = useState(false);
@@ -115,7 +149,7 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const postedRef = useRef<PostedFn>(() => {});
   const posted$ = useRef({ emit: ((ids, places) => postedRef.current(ids, places)) as PostedFn, on: (fn: PostedFn) => { postedRef.current = fn; } }).current;
   const hostApi = useRef({ use: (ids: string[]) => useHostsRef.current(ids), set: (fn: (ids: string[]) => void) => { useHostsRef.current = fn; } }).current;
-  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus,
+  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus, openGig, setOpenGig, editedGig, gigEdited, moving, setMoving,
     hostPool, setHostPool, chosenHosts, setChosenHosts, hostsBusy, setHostsBusy, hostApi, activeSimId, setActiveSimId, simPins, setSimPins, simAreas, setSimAreas, pickedSim, pickSim, posted$ }}>{children}</Ctx.Provider>;
 }
 

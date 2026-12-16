@@ -49,6 +49,9 @@ export const JOBS_TL: Record<string, [string, string]> = {
   "Fix low water pressure": ["Ayusin ang mahinang tubig", "Alamin kung bakit mahina ang tubig sa kusina at banyo at ayusin ito."],
   // garden
   "Lawn mowing and edging": ["Paggapas ng damo", "Gapasin ang damo, ayusin ang gilid at isilid sa sako ang mga pinagputulan."],
+  "Clear fallen branches after a storm": ["Linis ng bakuran pagkatapos ng bagyo", "Putulin at hakutin ang mga natumbang sanga at kalat sa bakuran pagkatapos ng bagyo."],
+  "Flood cleanup at a {place}": ["Linis pagkatapos ng baha sa {place}", "Linisin ang putik at tubig sa isang {place} pagkatapos ng baha: mop at kuskusin ang sahig at hugasan ang mga gamit."],
+  "Unclog drains after heavy rain": ["Alisin ang bara sa kanal pagkatapos ng malakas na ulan", "Alisin ang bara sa mga drain at kanal sa labas para dumaloy ulit ang tubig-ulan."],
   "Garden cleanup": ["Linis ng hardin", "Bunutin ang mga damo, walisin ang mga dahon at linisin ang mga taniman."],
   "Trim hedges and small trees": ["Putulan ang halamang bakod at maliliit na puno", "Putulan ang halamang bakod at dalawang maliit na puno sa tabi ng bakod."],
   "Plant and mulch flower beds": ["Magtanim sa garden", "Magtanim ng bagong halaman at bulaklak at maglagay ng mulch."],

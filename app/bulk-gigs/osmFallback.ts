@@ -50,6 +50,12 @@ async function nominatim(path: string, params: Record<string, string>): Promise<
   return res.json();
 }
 
+/** Places named like `q` (e.g. "school") inside a box, up to 50 (OpenStreetMap search). */
+export async function osmSearchIn(q: string, b: { south: number; west: number; north: number; east: number }): Promise<{ lat: number; lng: number }[]> {
+  const list = await nominatim("search", { q, viewbox: `${b.west},${b.north},${b.east},${b.south}`, bounded: "1", limit: "50" });
+  return (Array.isArray(list) ? list : []).map((x: any) => ({ lat: Number(x.lat), lng: Number(x.lon) })).filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+}
+
 /** A province's / state's bounding box. */
 export async function osmAreaBounds(country: GenCountry, name: string) {
   const list = await nominatim("search", { q: name, countrycodes: country.toLowerCase(), limit: "1" });
@@ -113,23 +119,31 @@ const OVERPASS = [
 const ROADS = "^(residential|living_street|unclassified|tertiary|secondary|primary|service|pedestrian)$";
 
 /** Street spots inside the polygon, as places (address + area names), in random order. */
-export async function osmStreetPlaces(poly: { lat: number; lng: number }[]): Promise<GenPlace[]> {
-  const ring = poly.length > 64 ? poly.filter((_, i) => i % Math.ceil(poly.length / 64) === 0) : poly;
-  const q = `[out:json][timeout:40];way["highway"~"${ROADS}"](poly:"${ring.map((p) => `${p.lat.toFixed(6)} ${p.lng.toFixed(6)}`).join(" ")}");out geom;`;
-  let data: any = null, lastErr = "";
+/** One Overpass query (JSON), trying the next server when one is busy; gives up after `timeoutMs` in all. */
+export async function overpass(q: string, timeoutMs = 50_000): Promise<any> {
+  let lastErr = "";
+  const deadline = Date.now() + timeoutMs;
   for (const url of OVERPASS) {
+    const left = deadline - Date.now();
+    if (left < 2_000) break;
     try {
-      const res = await fetch(url, { method: "POST", headers: SERVER_HEADERS, body: new URLSearchParams({ data: q }), signal: AbortSignal.timeout(50_000) });
+      const res = await fetch(url, { method: "POST", headers: SERVER_HEADERS, body: new URLSearchParams({ data: q }), signal: AbortSignal.timeout(left) });
       // A busy server can answer with an error page (XML / HTML) instead of
       // JSON, even with HTTP 200: then the next server is tried.
       const text = await res.text();
       if (res.ok) {
-        try { data = JSON.parse(text); break; } catch { lastErr = "server busy"; continue; }
+        try { return JSON.parse(text); } catch { lastErr = "server busy"; continue; }
       }
       lastErr = `HTTP ${res.status}`;
     } catch (e: any) { lastErr = e?.message ?? "failed"; }
   }
-  if (!data) throw new Error(`Street lookup failed (${lastErr}).`);
+  throw new Error(`OpenStreetMap lookup failed (${lastErr || "timed out"}).`);
+}
+
+export async function osmStreetPlaces(poly: { lat: number; lng: number }[]): Promise<GenPlace[]> {
+  const ring = poly.length > 64 ? poly.filter((_, i) => i % Math.ceil(poly.length / 64) === 0) : poly;
+  const q = `[out:json][timeout:40];way["highway"~"${ROADS}"](poly:"${ring.map((p) => `${p.lat.toFixed(6)} ${p.lng.toFixed(6)}`).join(" ")}");out geom;`;
+  const data = await overpass(q);
 
   // Town, province, country: one lookup at the middle of the area.
   const mid = { lat: poly.reduce((a, p) => a + p.lat, 0) / poly.length, lng: poly.reduce((a, p) => a + p.lng, 0) / poly.length };
