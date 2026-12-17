@@ -18,6 +18,7 @@ import { addGigs, isLive, prepare, readyCount, removeGigs, simApi, simWeather, s
 import { isDue, nextStepAt } from "./simTiming";
 import { inPolygon, payText, useMapArea, whenText } from "./mapArea";
 import { Flag } from "./flags";
+import HireCards from "./HireCards";
 
 /** How often the page checks whether a running simulation is due (and redraws the countdown). */
 const CHECK_MS = 1000;
@@ -220,6 +221,9 @@ export default function SimCards() {
     const t2 = setTimeout(() => setLit((l) => (l === s.id ? null : l)), 1800);
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [ctx?.pickedSim?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A Post to Hire area clicked on the map: the sidebar opens (HireCards opens the card).
+  useEffect(() => { if (ctx?.pickedHire) setSideOpen(true); }, [ctx?.pickedHire?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A gig edited in the gig panel: its simulation's pins get the new text.
   useEffect(() => {
@@ -426,6 +430,7 @@ export default function SimCards() {
                 </div>
               );
             })}
+          <HireCards />
         </div>
         <div className="sc-runner">
           <b><KeyRound size={13} /> 24/7 runner</b>

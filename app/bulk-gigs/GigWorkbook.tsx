@@ -30,6 +30,7 @@ import type { HostGigsResult, OpenGigHost } from "@/app/api/admin/bulk-gigs/host
 import { REGION_ORDER, regionKeyOf } from "@/lib/regions";
 import { HOST_BATCH, LatLngForm, MAX_HOSTS, callRow, hostKey, money, type Suggestion } from "./bulkUi";
 import GenerateGigs from "./GenerateGigs";
+import GenerateHirePosts from "./GenerateHirePosts";
 import { useMapArea } from "./mapArea";
 
 type NewStatus =
@@ -267,6 +268,7 @@ export default function GigWorkbook() {
 
   // ── The map page: share the host list, and let the map pick hosts ─────────
   const mapCtx = useMapArea();
+  const hire = mapCtx?.panelMode === "hire";
   useEffect(() => {
     if (!mapCtx) return;
     if (!hostList) { mapCtx.setHostPool(null); return; }
@@ -693,6 +695,8 @@ export default function GigWorkbook() {
 
       <input ref={fileRef} type="file" accept=".xlsx" hidden onChange={(e) => onFile(e.target.files?.[0])} />
 
+      {/* Create Post to Hire shows only its own step (the map's area tools pick the accounts). */}
+      <div style={{ display: hire ? "none" : "contents" }}>
       {/* ── Step 1 ─────────────────────────────────────────────────────── */}
       <section className="dh-step">
         <div className="dh-head">
@@ -788,8 +792,13 @@ export default function GigWorkbook() {
         </div>
       </section>
 
-      <GenerateGigs found={found} skills={skills} />
+        <GenerateGigs found={found} skills={skills} />
+      </div>
+      <div style={{ display: hire ? "contents" : "none" }}>
+        <GenerateHirePosts found={found} skills={skills} />
+      </div>
 
+      <div style={{ display: hire ? "none" : "contents" }}>
       {/* ── Step 2 ─────────────────────────────────────────────────────── */}
       <section className="dh-step">
         <div className="dh-head">
@@ -1003,6 +1012,7 @@ export default function GigWorkbook() {
           </Button>
         </div>
       )}
+      </div>
 
       <ConfirmDialog
         open={confirmOpen}

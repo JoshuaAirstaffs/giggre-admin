@@ -55,6 +55,40 @@ export function workerSvg(color: string, size = 22): string {
     + `<circle cx="11" cy="8.2" r="3.2" fill="#fff"/><path d="M5.2 16.6c.9-2.9 3.2-4.4 5.8-4.4s4.9 1.5 5.8 4.4" fill="#fff"/></svg>`;
 }
 
+/** A Post to Hire on the map: a round badge with a megaphone (not a gig pin, not an online worker). */
+export function hireSvg(color: string, size = 24, draft = false): string {
+  // Draft (generated, not posted yet): white with a dashed border; posted: solid.
+  const [bg, fg, edge] = draft ? ["#fff", color, `stroke="${color}" stroke-width="2" stroke-dasharray="3 2"`] : [color, "#fff", `stroke="#fff" stroke-width="1.6"`];
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" style="display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))">`
+    + `<rect x="1" y="1" width="22" height="22" rx="7" fill="${bg}" ${edge}/>`
+    + `<path d="M6 10.2v3.6h2.2l5.3 3V7.2l-5.3 3H6z" fill="${fg}"/><path d="M15.6 9.4c.9.7 1.4 1.6 1.4 2.6s-.5 1.9-1.4 2.6" stroke="${fg}" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>`;
+}
+
+/** The look of a Post to Hire badge: colour, draft (dashed) and faded. */
+export function hireLook(h: HirePin): { color: string; draft: boolean; opacity: number } {
+  if (h.state === "failed") return { color: PIN_LOOK.failed.color, draft: false, opacity: 1 };
+  if (h.off) return { color: "#94a3b8", draft: false, opacity: 0.6 };
+  if (h.state === "posted") return { color: HIRE_COLOR, draft: false, opacity: 1 };
+  return { color: HIRE_COLOR, draft: true, opacity: h.unchecked ? 0.35 : h.state === "posting" ? 0.7 : 1 };
+}
+
+export const HIRE_COLOR = "#0d9488";
+/** Post to Hire for a drawn area: about a quarter of the recommended gigs, 3–60. */
+export const recommendedHirePosts = (km2: number) => Math.max(3, Math.min(60, Math.round(recommendedGigs(km2) / 4)));
+
+/** A Post to Hire shown on the map (generated, posting or posted). */
+export interface HirePin { id: string; lat: number; lng: number; name: string; message: string; skills: string[]; account: string; state: PinState; note?: string;
+  /** The saved post (hire_posts doc id): click opens it in the post panel. */
+  postId?: string;
+  /** Saved but hidden from hosts (paused) or past its 14 days. */
+  off?: "hidden" | "expired";
+  /** A draft left out of posting (unticked in the list). */
+  unchecked?: boolean }
+
+/** A Post to Hire's state in words. */
+export const hireState = (h: HirePin) =>
+  h.off === "hidden" ? "Hidden from hosts" : h.off === "expired" ? "Ended (14 days)" : h.state === "posted" ? "Live" : h.state === "posting" ? "Posting" : h.state === "failed" ? `Failed${h.note ? ` · ${h.note}` : ""}` : h.unchecked ? "Draft · unticked, won't be posted" : "Draft · not posted yet";
+
 /** Tooltip text for a pin. */
 export const pinText = (p: MapPin) =>
   `${p.title}\n${[p.pay, p.when].filter(Boolean).join(" · ")}${p.pay || p.when ? "\n" : ""}${p.host}\n${p.address}\n${PIN_LOOK[p.state].label}${p.note ? ` · ${p.note}` : ""}${p.gigId ? "\nClick to view or edit" : ""}`;
@@ -115,11 +149,45 @@ interface MapAreaValue {
   /** A gig being moved on the map (gig panel → Move on map): a draggable pin at lat/lng, by gig ID. */
   moving: { id: string; lat: number; lng: number } | null;
   setMoving: (m: { id: string; lat: number; lng: number } | null) => void;
+  /** Post to Hire: the generated batch on the map. */
+  hirePins: HirePin[];
+  setHirePins: (p: HirePin[]) => void;
+  /** Opens the settings panel at Create Post to Hire. */
+  hireOpen: number;
+  openHire: () => void;
+  /** The open Post to Hire card's posts on the map. */
+  hireCardPins: HirePin[];
+  setHireCardPins: (p: HirePin[]) => void;
+  /** A Post to Hire opened in the right-side post panel (view / edit / delete), by post id. */
+  openHirePost: string | null;
+  setOpenHirePost: (id: string | null) => void;
+  /** Goes up when posts are made, edited or deleted: the cards reload. */
+  hireChanged: number;
+  hireChange: () => void;
+  /** Post to Hire: the workers (accounts) were picked by hand for the drawn area (required before Generate). */
+  hirePicked: boolean;
+  setHirePicked: (b: boolean) => void;
+  /** Every Post to Hire card's area (blue dashed outlines). */
+  hireAreas: SimArea[];
+  setHireAreas: (a: SimArea[]) => void;
+  /** The Post to Hire card opened in the sidebar (its area is the area), or null. */
+  hireCardOpen: string | null;
+  setHireCardOpen: (id: string | null) => void;
+  /** A Post to Hire area clicked on the map: the sidebar opens its card. */
+  pickedHire: { id: string; n: number } | null;
+  pickHire: (id: string) => void;
+  /** What the settings panel shows: gig tools, or only Create Post to Hire. */
+  panelMode: "gigs" | "hire";
+  setPanelMode: (m: "gigs" | "hire") => void;
 }
 
 
 /** A simulation's area on the map. */
-export interface SimArea { id: string; name: string; area: LatLng[] }
+export interface SimArea { id: string; name: string; area: LatLng[]; kind?: "gig" | "hire" }
+
+/** Area colours: gig simulations orange, Post to Hire blue (drawing, the area and saved outlines). */
+export const GIG_AREA_COLOR = "#f97316";
+export const HIRE_AREA_COLOR = "#2563eb";
 
 const Ctx = createContext<MapAreaValue | null>(null);
 
@@ -131,9 +199,25 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const addPosted = (p: MapPin) => setPosted((m) => new Map(m).set(p.id, p));
   const clearPosted = () => setPosted(new Map());
   const [focus, setFocus] = useState<string | null>(null);
-  const [openGig, setOpenGig] = useState<string | null>(null);
+  const [openGig, setOpenGigRaw] = useState<string | null>(null);
   const [editedGig, setEditedGig] = useState<{ id: string; n: number } | null>(null);
   const [moving, setMoving] = useState<{ id: string; lat: number; lng: number } | null>(null);
+  const [hirePins, setHirePins] = useState<HirePin[]>([]);
+  const [hireOpen, setHireOpen] = useState(0);
+  const [hireCardPins, setHireCardPins] = useState<HirePin[]>([]);
+  const [openHirePost, setOpenHirePostRaw] = useState<string | null>(null);
+  // One right panel at a time: opening a gig closes the Post to Hire panel and back.
+  const setOpenGig = (id: string | null) => { if (id) setOpenHirePostRaw(null); setOpenGigRaw(id); };
+  const setOpenHirePost = (id: string | null) => { if (id) { setOpenGigRaw(null); setMoving(null); } setOpenHirePostRaw(id); };
+  const [hireChanged, setHireChanged] = useState(0);
+  const hireChange = () => setHireChanged((n) => n + 1);
+  const [panelMode, setPanelMode] = useState<"gigs" | "hire">("gigs");
+  const [hirePicked, setHirePicked] = useState(false);
+  const [hireAreas, setHireAreas] = useState<SimArea[]>([]);
+  const [hireCardOpen, setHireCardOpen] = useState<string | null>(null);
+  const [pickedHire, setPickedHire] = useState<{ id: string; n: number } | null>(null);
+  const pickHire = (id: string) => setPickedHire((p) => ({ id, n: (p?.n ?? 0) + 1 }));
+  const openHire = () => { setPanelMode("hire"); setHirePicked(false); setHireOpen((n) => n + 1); };
   const gigEdited = (id: string) => setEditedGig((e) => ({ id, n: (e?.n ?? 0) + 1 }));
   const [hostPool, setHostPool] = useState<PoolHost[] | null>(null);
   const [chosenHosts, setChosenHosts] = useState<string[]>([]);
@@ -149,8 +233,16 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const postedRef = useRef<PostedFn>(() => {});
   const posted$ = useRef({ emit: ((ids, places) => postedRef.current(ids, places)) as PostedFn, on: (fn: PostedFn) => { postedRef.current = fn; } }).current;
   const hostApi = useRef({ use: (ids: string[]) => useHostsRef.current(ids), set: (fn: (ids: string[]) => void) => { useHostsRef.current = fn; } }).current;
-  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus, openGig, setOpenGig, editedGig, gigEdited, moving, setMoving,
+  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus, openGig, setOpenGig, editedGig, gigEdited, moving, setMoving, hirePins, setHirePins, hireOpen, openHire, panelMode, setPanelMode, hirePicked, setHirePicked, hireAreas, setHireAreas, hireCardOpen, setHireCardOpen, pickedHire, pickHire, hireCardPins, setHireCardPins, openHirePost, setOpenHirePost, hireChanged, hireChange,
     hostPool, setHostPool, chosenHosts, setChosenHosts, hostsBusy, setHostsBusy, hostApi, activeSimId, setActiveSimId, simPins, setSimPins, simAreas, setSimAreas, pickedSim, pickSim, posted$ }}>{children}</Ctx.Provider>;
+}
+
+/** The colour of the area being drawn / used: a gig simulation's is orange, a Post to Hire's blue. */
+export function areaColorOf(v: MapAreaValue | null): string {
+  if (!v) return GIG_AREA_COLOR;
+  if (v.activeSimId) return GIG_AREA_COLOR;
+  if (v.hireCardOpen || v.panelMode === "hire") return HIRE_AREA_COLOR;
+  return GIG_AREA_COLOR;
 }
 
 /** Null outside the map page, so the panels still work on their own. */

@@ -5,14 +5,15 @@
 // laid over it. The panel stays mounted while closed, so nothing is lost.
 
 import { useState } from "react";
-import { Sparkles, X } from "lucide-react";
+import { Megaphone, Sparkles, X } from "lucide-react";
 import AdminLayout from "@/components/layout/AdminLayout";
 import { useAuthGuard } from "@/hooks/useAuthGuard";
 import GigWorkbook from "./GigWorkbook";
 import BulkMap from "./BulkMap";
 import SimCards from "./SimCards";
 import GigDrawer from "./GigDrawer";
-import { MapAreaProvider } from "./mapArea";
+import HireDrawer from "./HireDrawer";
+import { MapAreaProvider, useMapArea } from "./mapArea";
 import { BulkStyles } from "./bulkUi";
 
 export default function BulkGigsPage() {
@@ -28,7 +29,8 @@ export default function BulkGigsPage() {
       <style>{`
         .bg-shell { position: relative; margin: -28px -28px -40px; height: calc(100dvh - var(--topbar-height)); overflow: hidden; }
         @media (max-width: 768px) { .bg-shell { margin: -20px -16px; } }
-        .bg-fab { position: absolute; top: 14px; right: 14px; z-index: 6; display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; font-weight: 600;
+        .bg-fabs { position: absolute; top: 14px; right: 14px; z-index: 6; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+        .bg-fab { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; font-weight: 600;
           padding: 9px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-primary); cursor: pointer; box-shadow: 0 6px 24px rgba(0,0,0,.16); }
         .bg-fab:hover { border-color: var(--blue); color: var(--blue); }
         .bg-panel { position: absolute; top: 0; right: 0; bottom: 0; z-index: 7; width: min(760px, 100%); background: var(--bg-base); border-left: 1px solid var(--border);
@@ -45,14 +47,13 @@ export default function BulkGigsPage() {
           <BulkMap />
           <SimCards />
           <GigDrawer />
+          <HireDrawer />
           {!panel && (
-            <button type="button" className="bg-fab" onClick={() => setPanel(true)} aria-label="Create gig simulation">
-              <Sparkles size={16} /> Create gig simulation
-            </button>
+            <Fabs onOpen={() => setPanel(true)} />
           )}
           <aside className={`bg-panel${panel ? "" : " closed"}`} aria-hidden={!panel}>
             <div className="bg-panel-head">
-              <b>Gig simulation</b>
+              <PanelTitle />
               <button type="button" className="bg-x" onClick={() => setPanel(false)} aria-label="Close settings"><X size={18} /></button>
             </div>
             <div className="bg-panel-body">
@@ -65,4 +66,24 @@ export default function BulkGigsPage() {
       </MapAreaProvider>
     </AdminLayout>
   );
+}
+
+/** The two map buttons: gig tools, or only Create Post to Hire. */
+function Fabs({ onOpen }: { onOpen: () => void }) {
+  const ctx = useMapArea();
+  return (
+    <div className="bg-fabs">
+      <button type="button" className="bg-fab" onClick={() => { ctx?.setPanelMode("gigs"); onOpen(); }} aria-label="Create gig simulation">
+        <Sparkles size={16} /> Create gig simulation
+      </button>
+      <button type="button" className="bg-fab" onClick={() => { ctx?.openHire(); onOpen(); }} aria-label="Create Post to Hire">
+        <Megaphone size={16} /> Create Post to Hire
+      </button>
+    </div>
+  );
+}
+
+function PanelTitle() {
+  const ctx = useMapArea();
+  return <b>{ctx?.panelMode === "hire" ? "Create Post to Hire" : "Gig simulation"}</b>;
 }
