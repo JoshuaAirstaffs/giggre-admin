@@ -22,7 +22,7 @@ import { usableSkills } from "@/lib/genGigs";
 import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import type { HireInfo, HirePostIn } from "@/app/api/admin/bulk-gigs/hire-posts/route";
 import { hostsFromFound } from "./genHosts";
-import { inPolygon, polygonKm2, recommendedGigs, useMapArea, type HirePin } from "./mapArea";
+import { inPolygon, polygonKm2, recommendedHirePosts, useMapArea, type HirePin } from "./mapArea";
 import { crowdOf, crowdedPoints } from "./crowd";
 import { approx, generateHirePosts, type GenHirePost } from "./genHirePosts";
 import { HIRE, hireContactIn } from "./hireRules";
@@ -96,7 +96,7 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
   const capacity = info ? accounts.reduce((n, a) => n + roomOf(a.id), 0) : null;
   const appRoom = info ? Math.max(0, HIRE.appReads - info.liveInApp) : null;
   const recommended = drawn && capacity != null
-    ? Math.max(0, Math.min(capacity, Math.max(3, Math.min(60, Math.round(recommendedGigs(polygonKm2(drawn)) / 4)))))
+    ? Math.max(0, Math.min(capacity, recommendedHirePosts(polygonKm2(drawn))))
     : null;
   useEffect(() => { if (recommended != null) setCount(recommended); }, [recommended]);
   const usable = useMemo(() => usableSkills(skills ?? []), [skills]);
@@ -121,7 +121,7 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
       setInfo(fresh);
       const room = (id: string) => { const w = fresh.workers.find((x) => x.id === id); return w ? Math.max(0, Math.min(HIRE.maxLive - w.live, HIRE.slots - w.used)) : 0; };
       const accs = accounts.map((a) => ({ id: a.id, label: a.name || a.email, room: room(a.id) })).filter((a) => a.room > 0);
-      if (!accs.length) throw new Error(`Every chosen account already has ${HIRE.maxLive} live posts (or ${HIRE.slots} saved). Choose more hosts in step 1.`);
+      if (!accs.length) throw new Error(`Every chosen account already has ${HIRE.maxLive} live posts (or ${HIRE.slots} saved). Use more accounts above.`);
       const n = Math.min(MAX_POSTS, count, accs.reduce((s, a) => s + a.room, 0));
 
       // Where people are in the area, rounded to ~1 km like the app.
@@ -142,7 +142,7 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
       setPosts(list);
       setChecked(new Set(list.map((p) => p.id)));
       setStatus(new Map(list.map((p) => [p.id, { state: "ready" }])));
-      if (list.length < count) toast.warning(`Only ${plural(list.length, "post")} made`, `The chosen accounts have room for ${plural(list.length, "more live post")} (${HIRE.maxLive} live each). Choose more hosts in step 1 for more.`);
+      if (list.length < count) toast.warning(`Only ${plural(list.length, "post")} made`, `The chosen accounts have room for ${plural(list.length, "more live post")} (${HIRE.maxLive} live each). Use more accounts above for more.`);
     } catch (e: any) {
       toast.error("Couldn't make posts", e.message);
     } finally {
@@ -256,13 +256,13 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
           <h3>Create Post to Hire</h3>
           <p>
             Gigworkers&apos; &quot;I&apos;m available&quot; posts in the area drawn on the map, for hosts nearby to see under <b>Workers for Hire</b> in the app.
-            Each gets a made-up name for {GEN_COUNTRIES[country]}, a short message and up to {HIRE.maxSkills} skills. The account behind each post is one of the hosts chosen in step 1: hosts&apos; offers and messages go to it.
+            Each gets a made-up name for {GEN_COUNTRIES[country]}, a short message and up to {HIRE.maxSkills} skills. The account behind each post is one of the hosts picked above: hosts&apos; offers and messages go to it.
           </p>
         </div>
       </div>
 
       {!found || !accounts.length ? (
-        <p className="wb-note" style={{ marginTop: 10 }}>Choose hosts in {GEN_COUNTRIES[country]} in step 1 and click <b>Use hosts</b> first: their accounts carry the posts.</p>
+        <p className="wb-note" style={{ marginTop: 10 }}>Draw a circle or an area on the map above, then pick the accounts for the posts (<b>Use … recommended</b>): hosts in {GEN_COUNTRIES[country]}, whose accounts carry the posts.</p>
       ) : (
         <>
           {IS_PROD && (
@@ -299,7 +299,7 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
               The app has {plural(info!.liveInApp, "live post")} now and its Workers for Hire list reads only the first {HIRE.appReads} (in no set order).
               More than {appRoom} new posts means some posts, maybe real workers&apos;, won&apos;t show to hosts.</div>
           )}
-          {capacity === 0 && <p className="wb-note" style={{ marginTop: 6 }}>Every chosen account already has {HIRE.maxLive} live posts. Choose more hosts in step 1.</p>}
+          {capacity === 0 && <p className="wb-note" style={{ marginTop: 6 }}>Every chosen account already has {HIRE.maxLive} live posts. Use more accounts above.</p>}
           {skills && !usable.length && <p className="wb-note">No skill in the library matches a kind of work the generator knows.</p>}
 
           {posts.length > 0 && (

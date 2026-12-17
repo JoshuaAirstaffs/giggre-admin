@@ -47,16 +47,11 @@ export default function BulkGigsPage() {
           <SimCards />
           <GigDrawer />
           {!panel && (
-            <div className="bg-fabs">
-              <button type="button" className="bg-fab" onClick={() => setPanel(true)} aria-label="Create gig simulation">
-                <Sparkles size={16} /> Create gig simulation
-              </button>
-              <HireFab onOpen={() => setPanel(true)} />
-            </div>
+            <Fabs onOpen={() => setPanel(true)} />
           )}
           <aside className={`bg-panel${panel ? "" : " closed"}`} aria-hidden={!panel}>
             <div className="bg-panel-head">
-              <b>Gig simulation</b>
+              <PanelTitle />
               <button type="button" className="bg-x" onClick={() => setPanel(false)} aria-label="Close settings"><X size={18} /></button>
             </div>
             <div className="bg-panel-body">
@@ -71,12 +66,22 @@ export default function BulkGigsPage() {
   );
 }
 
-/** "Create Post to Hire": opens the settings panel at that step. */
-function HireFab({ onOpen }: { onOpen: () => void }) {
+/** The two map buttons: gig tools, or only Create Post to Hire. */
+function Fabs({ onOpen }: { onOpen: () => void }) {
   const ctx = useMapArea();
   return (
-    <button type="button" className="bg-fab" onClick={() => { onOpen(); ctx?.openHire(); }} aria-label="Create Post to Hire">
-      <Megaphone size={16} /> Create Post to Hire
-    </button>
+    <div className="bg-fabs">
+      <button type="button" className="bg-fab" onClick={() => { ctx?.setPanelMode("gigs"); onOpen(); }} aria-label="Create gig simulation">
+        <Sparkles size={16} /> Create gig simulation
+      </button>
+      <button type="button" className="bg-fab" onClick={() => { ctx?.openHire(); onOpen(); }} aria-label="Create Post to Hire">
+        <Megaphone size={16} /> Create Post to Hire
+      </button>
+    </div>
   );
+}
+
+function PanelTitle() {
+  const ctx = useMapArea();
+  return <b>{ctx?.panelMode === "hire" ? "Create Post to Hire" : "Gig simulation"}</b>;
 }

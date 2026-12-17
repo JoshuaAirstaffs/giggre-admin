@@ -63,6 +63,8 @@ export function hireSvg(color: string, size = 24): string {
 }
 
 export const HIRE_COLOR = "#0d9488";
+/** Post to Hire for a drawn area: about a quarter of the recommended gigs, 3–60. */
+export const recommendedHirePosts = (km2: number) => Math.max(3, Math.min(60, Math.round(recommendedGigs(km2) / 4)));
 
 /** A Post to Hire shown on the map (generated, posting or posted). */
 export interface HirePin { id: string; lat: number; lng: number; name: string; message: string; skills: string[]; account: string; state: PinState; note?: string }
@@ -133,6 +135,9 @@ interface MapAreaValue {
   /** Opens the settings panel at Create Post to Hire. */
   hireOpen: number;
   openHire: () => void;
+  /** What the settings panel shows: gig tools, or only Create Post to Hire. */
+  panelMode: "gigs" | "hire";
+  setPanelMode: (m: "gigs" | "hire") => void;
 }
 
 
@@ -154,7 +159,8 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const [moving, setMoving] = useState<{ id: string; lat: number; lng: number } | null>(null);
   const [hirePins, setHirePins] = useState<HirePin[]>([]);
   const [hireOpen, setHireOpen] = useState(0);
-  const openHire = () => setHireOpen((n) => n + 1);
+  const [panelMode, setPanelMode] = useState<"gigs" | "hire">("gigs");
+  const openHire = () => { setPanelMode("hire"); setHireOpen((n) => n + 1); };
   const gigEdited = (id: string) => setEditedGig((e) => ({ id, n: (e?.n ?? 0) + 1 }));
   const [hostPool, setHostPool] = useState<PoolHost[] | null>(null);
   const [chosenHosts, setChosenHosts] = useState<string[]>([]);
@@ -170,7 +176,7 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const postedRef = useRef<PostedFn>(() => {});
   const posted$ = useRef({ emit: ((ids, places) => postedRef.current(ids, places)) as PostedFn, on: (fn: PostedFn) => { postedRef.current = fn; } }).current;
   const hostApi = useRef({ use: (ids: string[]) => useHostsRef.current(ids), set: (fn: (ids: string[]) => void) => { useHostsRef.current = fn; } }).current;
-  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus, openGig, setOpenGig, editedGig, gigEdited, moving, setMoving, hirePins, setHirePins, hireOpen, openHire,
+  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus, openGig, setOpenGig, editedGig, gigEdited, moving, setMoving, hirePins, setHirePins, hireOpen, openHire, panelMode, setPanelMode,
     hostPool, setHostPool, chosenHosts, setChosenHosts, hostsBusy, setHostsBusy, hostApi, activeSimId, setActiveSimId, simPins, setSimPins, simAreas, setSimAreas, pickedSim, pickSim, posted$ }}>{children}</Ctx.Provider>;
 }
 

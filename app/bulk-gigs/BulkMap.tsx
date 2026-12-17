@@ -10,7 +10,7 @@ import { APIProvider, AdvancedMarker, ColorScheme, InfoWindow, Map, useMap } fro
 import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
-import { HIRE_COLOR, PIN_LOOK, areaCenter, hireSvg, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, polygonKm2, useMapArea, workerSvg, type CircleDraft, type DrawMode, type HirePin, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
+import { HIRE_COLOR, PIN_LOOK, areaCenter, hireSvg, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, polygonKm2, recommendedHirePosts, useMapArea, workerSvg, type CircleDraft, type DrawMode, type HirePin, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
 import { distanceM } from "@/lib/genGigs";
 import OsmMap from "./OsmMap";
 import { useOnlineUsers } from "./onlineWorkers";
@@ -214,7 +214,11 @@ export default function BulkMap() {
   const pool = ctx?.hostPool ?? null;
   const countryNow = ctx?.country ?? "PH";
   const inCountry = useMemo(() => (pool ?? []).filter((h) => h.country === countryNow), [pool, countryNow]);
-  const recHosts = areaNow && inCountry.length ? recommendedHosts(recommendedGigs(polygonKm2(areaNow)), inCountry.length) : 0;
+  const hireMode = ctx?.panelMode === "hire";
+  // Post to Hire: 3 live posts per account, so the accounts needed for the recommended posts.
+  const recHosts = areaNow && inCountry.length
+    ? hireMode ? Math.max(1, Math.min(inCountry.length, Math.ceil(recommendedHirePosts(polygonKm2(areaNow)) / 3))) : recommendedHosts(recommendedGigs(polygonKm2(areaNow)), inCountry.length)
+    : 0;
   const chosen = ctx?.chosenHosts ?? [];
   const chosenSet = useMemo(() => new Set(chosen), [chosen]);
   const chosenHere = inCountry.filter((h) => chosenSet.has(h.id));
@@ -331,7 +335,9 @@ export default function BulkMap() {
             </div>
             <p className="bm-note">
               {area
-                ? <>Generated gigs go only inside the blue area (~{polygonKm2(area) < 10 ? polygonKm2(area).toFixed(1) : Math.round(polygonKm2(area)).toLocaleString()} km²). Recommended: <b>~{recommendedGigs(polygonKm2(area)).toLocaleString()} gigs</b>. To change it, make a new circle or drawing. Dashed outlines are your saved simulations.</>
+                ? hireMode ? <>Post to Hire posts go only inside the blue area (~{polygonKm2(area) < 10 ? polygonKm2(area).toFixed(1) : Math.round(polygonKm2(area)).toLocaleString()} km²), where people are. Recommended: <b>~{recommendedHirePosts(polygonKm2(area)).toLocaleString()} workers</b>. To change it, make a new circle or drawing.</>
+                : <>Generated gigs go only inside the blue area (~{polygonKm2(area) < 10 ? polygonKm2(area).toFixed(1) : Math.round(polygonKm2(area)).toLocaleString()} km²). Recommended: <b>~{recommendedGigs(polygonKm2(area)).toLocaleString()} gigs</b>. To change it, make a new circle or drawing. Dashed outlines are your saved simulations.</>
+                : hireMode ? <><b>Circle</b>: press and drag on the map. <b>Draw</b>: click the corners. The Post to Hire posts then go only inside it.</>
                 : <><b>Circle</b>: press and drag on the map. <b>Draw</b>: click the corners. Gigs then go only inside it. Without one, the province / state in the Generate panel is used.</>}
             </p>
           </>
@@ -339,7 +345,7 @@ export default function BulkMap() {
         {!API_KEY && <p className="bm-note" style={{ color: "var(--amber, #d97706)" }}>Test map (OpenStreetMap): no Google Maps key here. With the key it's Google Maps.</p>}
         {area && (
           <div className="bm-legend">
-            <b style={{ color: "var(--text-primary)" }}>Hosts in {GEN_COUNTRIES[country]}</b>
+            <b style={{ color: "var(--text-primary)" }}>{hireMode ? `Accounts for the posts (hosts in ${GEN_COUNTRIES[country]}, 3 live posts each)` : `Hosts in ${GEN_COUNTRIES[country]}`}</b>
             {!pool ? <span>Loading hosts…</span>
               : !inCountry.length ? <span>No host with open gigs in {GEN_COUNTRIES[country]}.</span>
               : ctx.hostsBusy ? <span>Getting the hosts' gigs…</span>
@@ -353,7 +359,7 @@ export default function BulkMap() {
                 </>}
           </div>
         )}
-        {pins.length > 0 && (
+        {pins.length > 0 && !hireMode && (
           <div className="bm-legend">
             {(Object.keys(PIN_LOOK) as PinState[]).filter((s) => counts[s]).map((s) => (
               <span key={s}><i style={{ background: PIN_LOOK[s].color }} /> {PIN_LOOK[s].label}: <b>{counts[s]!.toLocaleString()}</b></span>
