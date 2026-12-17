@@ -179,8 +179,27 @@ function PinMarker({ pin: g, focused, hovered, onHover, onPick }: {
 /** The Post to Hire badges: the open card's posts, and the batch just made (not twice). */
 const hirePinsOf = (card: HirePin[], made: HirePin[]) => {
   const shown = new Set(card.map((h) => h.postId));
-  return [...card, ...made.filter((h) => !h.postId || !shown.has(h.postId))];
+  return fanOut([...card, ...made.filter((h) => !h.postId || !shown.has(h.postId))]);
 };
+
+/**
+ * Posts are saved at ~1 km points (like the app), so several share one spot.
+ * On the map only, those are drawn in a ring around it so every post shows;
+ * the saved location doesn't change.
+ */
+function fanOut(pins: HirePin[]): HirePin[] {
+  const groups = new globalThis.Map<string, HirePin[]>();
+  for (const h of pins) { const k = `${h.lat.toFixed(5)},${h.lng.toFixed(5)}`; groups.set(k, [...(groups.get(k) ?? []), h]); }
+  return [...groups.values()].flatMap((g) => g.length === 1 ? g : g.map((h, i) => {
+    // Rings of 8, 16, 24…, about 90 m apart.
+    let ring = 0, start = 0;
+    while (i >= start + 8 * (ring + 1)) { start += 8 * (ring + 1); ring++; }
+    const inRing = Math.min(8 * (ring + 1), g.length - start);
+    const a = (2 * Math.PI * (i - start)) / inRing + ring * 0.4;
+    const m = 90 * (ring + 1);
+    return { ...h, lat: h.lat + (m * Math.cos(a)) / 111_320, lng: h.lng + (m * Math.sin(a)) / (111_320 * Math.cos((h.lat * Math.PI) / 180)) };
+  }));
+}
 
 /** A Post to Hire: teal megaphone badge, centred on its (~1 km) spot; hover shows the post. */
 function HireMarker({ pin: h, focused, hovered, onHover, onPick }: { pin: HirePin; focused: boolean; hovered: boolean; onHover: (id: string | null) => void; onPick: (postId: string) => void }) {

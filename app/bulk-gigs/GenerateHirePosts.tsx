@@ -52,18 +52,23 @@ async function hireApi<T>(body: object): Promise<T> {
 }
 
 /** A short name for the card: the town at the middle of the area (best effort). */
-async function placeName(area: { lat: number; lng: number }[]): Promise<string | null> {
-  const c = areaCenter(area);
+async function placeName(area: { lat: number; lng: number }[], spots: { lat: number; lng: number }[]): Promise<string | null> {
+  // The middle of the area may be fields or water: the posts' own spots (where people are) are tried too.
+  const points = [areaCenter(area), ...spots.slice(0, 3)];
   try {
-    let place: GenPlace | null = null;
-    if (!HAS_GOOGLE_KEY) place = (await osmAddressesAt([c]))[0] ?? null;
+    let places: (GenPlace | null)[] = [];
+    if (!HAS_GOOGLE_KEY) places = await osmAddressesAt(points);
     else {
       const token = await auth.currentUser?.getIdToken();
-      const res = await fetch("/api/admin/bulk-gigs/places", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ points: [c] }) });
-      place = (await readApiJson<{ places?: (GenPlace | null)[] }>(res)).places?.[0] ?? null;
+      const res = await fetch("/api/admin/bulk-gigs/places", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ points }) });
+      places = (await readApiJson<{ places?: (GenPlace | null)[] }>(res)).places ?? [];
     }
-    const p = place?.place as { city?: string; province?: string; region?: string } | undefined;
-    return p?.city || p?.province || p?.region || null;
+    for (const pl of places) {
+      const p = pl?.place as { city?: string; province?: string; region?: string } | undefined;
+      const name = p?.city || p?.province || p?.region;
+      if (name) return name;
+    }
+    return null;
   } catch { return null; }
 }
 
@@ -146,15 +151,21 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
       // Where people are in the area, rounded to ~1 km like the app.
       setBusy("Finding where people are in the drawn area (up to a minute)…");
       const crowd = await crowdOf(drawn).catch(() => null);
-      const spots: { lat: number; lng: number }[] = [];
-      const pts = crowdedPoints(crowd, drawn, n * 3);
-      for (const pt of pts) {
-        if (spots.length >= n) break;
+      // Rounding puts nearby spots on one ~1 km point, so the posts first spread
+      // over as many different ~1 km parts of the area as have people, then repeat them.
+      const byCell = new Map<string, { lat: number; lng: number }[]>();
+      for (const pt of crowdedPoints(crowd, drawn, Math.max(n * 6, 80))) {
         const r = approx(pt);
         // Rounded spots outside a small area stay where they were found (still within ~1 km).
-        spots.push(inPolygon(r, drawn) ? r : pt);
+        const spot = inPolygon(r, drawn) ? r : pt;
+        const key = `${r.lat},${r.lng}`;
+        byCell.set(key, [...(byCell.get(key) ?? []), spot]);
       }
-      while (spots.length < n && spots.length) spots.push(spots[Math.floor(Math.random() * spots.length)]);
+      const cells = [...byCell.values()].sort(() => Math.random() - 0.5);
+      const spots: { lat: number; lng: number }[] = [];
+      for (let round = 0; spots.length < n && cells.length; round++) {
+        for (const c of cells) { if (spots.length >= n) break; spots.push(c[round % c.length]); }
+      }
       if (!spots.length) throw new Error("No spots were found in the drawn area. Draw it again.");
 
       const list = generateHirePosts(n, accs, skills ?? [], spots, { country, tagalogPct: country === "PH" ? tagalogPct : 0, takenNames: fresh.names });
@@ -216,7 +227,7 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
     hireApi<HireInfo>({ action: "info", workerIds: accounts.map((a) => a.id) }).then(setInfo).catch(() => {});
     // The posts just made become a card on the left (Post to Hire).
     if (newIds.length && drawn) {
-      const town = await placeName(drawn);
+      const town = await placeName(drawn, toPost.map((p) => ({ lat: p.lat, lng: p.lng })));
       await hireApi({ action: "batchCreate", batch: { name: `${town ?? "Post to Hire"} · ${plural(newIds.length, "post")}`, country, area: drawn, postIds: newIds } })
         .catch((e) => toast.error("Posted, but the card wasn't saved", e.message));
     }
