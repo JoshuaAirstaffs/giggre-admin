@@ -10,7 +10,7 @@ import { APIProvider, AdvancedMarker, ColorScheme, InfoWindow, Map, useMap } fro
 import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
-import { PIN_LOOK, areaCenter, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, polygonKm2, useMapArea, workerSvg, type CircleDraft, type DrawMode, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
+import { HIRE_COLOR, PIN_LOOK, areaCenter, hireSvg, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, polygonKm2, useMapArea, workerSvg, type CircleDraft, type DrawMode, type HirePin, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
 import { distanceM } from "@/lib/genGigs";
 import OsmMap from "./OsmMap";
 import { useOnlineUsers } from "./onlineWorkers";
@@ -169,6 +169,26 @@ function PinMarker({ pin: g, focused, hovered, onHover, onPick }: {
             <div>{g.address}</div>
             <div className="st"><i style={{ background: PIN_LOOK[g.state].color }} />{PIN_LOOK[g.state].label}{g.note ? ` · ${g.note}` : ""}</div>
             {g.gigId && <div className="go">Click to view or edit</div>}
+          </div>
+        )}
+      </div>
+    </AdvancedMarker>
+  );
+}
+
+/** A Post to Hire: teal megaphone badge, centred on its (~1 km) spot; hover shows the post. */
+function HireMarker({ pin: h, focused, hovered, onHover }: { pin: HirePin; focused: boolean; hovered: boolean; onHover: (id: string | null) => void }) {
+  return (
+    <AdvancedMarker position={{ lat: h.lat, lng: h.lng }} anchorLeft="-50%" anchorTop="-50%" zIndex={hovered ? 20 : focused ? 10 : 1}>
+      <div className="bm-pinwrap" onMouseEnter={() => onHover(h.id)} onMouseLeave={() => onHover(null)}>
+        <div className={focused ? "bm-focus" : ""} style={{ opacity: h.state === "posted" ? 1 : 0.8 }} dangerouslySetInnerHTML={{ __html: hireSvg(h.state === "failed" ? PIN_LOOK.failed.color : HIRE_COLOR, focused ? 30 : 24) }} />
+        {(hovered || focused) && (
+          <div className="bm-hover">
+            <b>{h.name}</b>
+            <div style={{ whiteSpace: "normal" }}>{h.message.length > 140 ? `${h.message.slice(0, 140)}…` : h.message}</div>
+            {h.skills.length > 0 && <div className="pay">{h.skills.join(" · ")}</div>}
+            <div>Account: {h.account}</div>
+            <div className="st"><i style={{ background: HIRE_COLOR }} />Post to Hire · {h.state === "posted" ? "Posted" : h.state === "posting" ? "Posting" : h.state === "failed" ? `Failed${h.note ? ` · ${h.note}` : ""}` : "Not posted yet"}</div>
           </div>
         )}
       </div>
@@ -365,6 +385,7 @@ export default function BulkMap() {
         .bm-legend i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); display: inline-block; }
         .bm-users { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 5; display: inline-flex; align-items: center; gap: 10px; padding: 7px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-surface); box-shadow: 0 6px 24px rgba(0,0,0,.16); font-size: 12.5px; color: var(--text-primary); white-space: nowrap; }
         .bm-users.on { border-color: ${USER_COLOR}; }
+        .leaflet-tooltip.bm-osm-tip { width: 280px; white-space: normal; }
         .bm-user-pop { min-width: 180px; font-family: "DM Sans", sans-serif; color: #334155; font-size: 12px; }
         .bm-user-pop .st { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 20px; background: ${USER_COLOR}22; color: ${USER_COLOR}; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 6px; }
         .bm-user-pop .st i { width: 6px; height: 6px; border-radius: 50%; background: ${USER_COLOR}; display: inline-block; }
@@ -438,6 +459,7 @@ export default function BulkMap() {
                 </div>
               </InfoWindow>
             )}
+            {(ctx?.hirePins ?? []).map((h) => <HireMarker key={h.id} pin={h} focused={h.id === ctx?.focus} hovered={h.id === hoverPin} onHover={setHoverPin} />)}
             {shownPins.map((g) => <PinMarker key={g.id} pin={g} focused={g.id === ctx.focus} hovered={g.id === hoverPin} onHover={setHoverPin} onPick={pickPin} />)}
             {ctx.moving && (
               <AdvancedMarker position={{ lat: ctx.moving.lat, lng: ctx.moving.lng }} draggable zIndex={30} title="Drag to the gig's new spot"
@@ -449,7 +471,7 @@ export default function BulkMap() {
         </APIProvider>
       ) : (
         // No Google key (local testing): OpenStreetMap instead, same tools.
-        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={shownPins} moving={ctx.moving} onMoved={(p) => ctx.moving && ctx.setMoving({ ...ctx.moving, ...p })} moveColor={MOVE_COLOR} simAreas={ctx.simAreas} skipArea={ctx.activeSimId} onPickSim={ctx.pickSim} users={online.users} userColor={USER_COLOR} focus={ctx.focus} onPick={(id) => { const p = pins.find((x) => x.id === id); if (p) pickPin(p); }} />
+        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={shownPins} moving={ctx.moving} onMoved={(p) => ctx.moving && ctx.setMoving({ ...ctx.moving, ...p })} moveColor={MOVE_COLOR} simAreas={ctx.simAreas} skipArea={ctx.activeSimId} onPickSim={ctx.pickSim} users={online.users} userColor={USER_COLOR} hirePins={ctx?.hirePins ?? []} focus={ctx.focus} onPick={(id) => { const p = pins.find((x) => x.id === id); if (p) pickPin(p); }} />
       )}
 
       {slot ? createPortal(tools, slot) : tools}

@@ -30,6 +30,7 @@ import type { HostGigsResult, OpenGigHost } from "@/app/api/admin/bulk-gigs/host
 import { REGION_ORDER, regionKeyOf } from "@/lib/regions";
 import { HOST_BATCH, LatLngForm, MAX_HOSTS, callRow, hostKey, money, type Suggestion } from "./bulkUi";
 import GenerateGigs from "./GenerateGigs";
+import GenerateHirePosts from "./GenerateHirePosts";
 import { useMapArea } from "./mapArea";
 
 type NewStatus =
@@ -789,6 +790,7 @@ export default function GigWorkbook() {
       </section>
 
       <GenerateGigs found={found} skills={skills} />
+      <GenerateHirePosts found={found} skills={skills} />
 
       {/* ── Step 2 ─────────────────────────────────────────────────────── */}
       <section className="dh-step">

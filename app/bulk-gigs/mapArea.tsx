@@ -55,6 +55,18 @@ export function workerSvg(color: string, size = 22): string {
     + `<circle cx="11" cy="8.2" r="3.2" fill="#fff"/><path d="M5.2 16.6c.9-2.9 3.2-4.4 5.8-4.4s4.9 1.5 5.8 4.4" fill="#fff"/></svg>`;
 }
 
+/** A Post to Hire on the map: a round badge with a megaphone (not a gig pin, not an online worker). */
+export function hireSvg(color: string, size = 24): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" style="display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))">`
+    + `<rect x="1" y="1" width="22" height="22" rx="7" fill="${color}" stroke="#fff" stroke-width="1.6"/>`
+    + `<path d="M6 10.2v3.6h2.2l5.3 3V7.2l-5.3 3H6z" fill="#fff"/><path d="M15.6 9.4c.9.7 1.4 1.6 1.4 2.6s-.5 1.9-1.4 2.6" stroke="#fff" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>`;
+}
+
+export const HIRE_COLOR = "#0d9488";
+
+/** A Post to Hire shown on the map (generated, posting or posted). */
+export interface HirePin { id: string; lat: number; lng: number; name: string; message: string; skills: string[]; account: string; state: PinState; note?: string }
+
 /** Tooltip text for a pin. */
 export const pinText = (p: MapPin) =>
   `${p.title}\n${[p.pay, p.when].filter(Boolean).join(" · ")}${p.pay || p.when ? "\n" : ""}${p.host}\n${p.address}\n${PIN_LOOK[p.state].label}${p.note ? ` · ${p.note}` : ""}${p.gigId ? "\nClick to view or edit" : ""}`;
@@ -115,6 +127,12 @@ interface MapAreaValue {
   /** A gig being moved on the map (gig panel → Move on map): a draggable pin at lat/lng, by gig ID. */
   moving: { id: string; lat: number; lng: number } | null;
   setMoving: (m: { id: string; lat: number; lng: number } | null) => void;
+  /** Post to Hire: the generated batch on the map. */
+  hirePins: HirePin[];
+  setHirePins: (p: HirePin[]) => void;
+  /** Opens the settings panel at Create Post to Hire. */
+  hireOpen: number;
+  openHire: () => void;
 }
 
 
@@ -134,6 +152,9 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const [openGig, setOpenGig] = useState<string | null>(null);
   const [editedGig, setEditedGig] = useState<{ id: string; n: number } | null>(null);
   const [moving, setMoving] = useState<{ id: string; lat: number; lng: number } | null>(null);
+  const [hirePins, setHirePins] = useState<HirePin[]>([]);
+  const [hireOpen, setHireOpen] = useState(0);
+  const openHire = () => setHireOpen((n) => n + 1);
   const gigEdited = (id: string) => setEditedGig((e) => ({ id, n: (e?.n ?? 0) + 1 }));
   const [hostPool, setHostPool] = useState<PoolHost[] | null>(null);
   const [chosenHosts, setChosenHosts] = useState<string[]>([]);
@@ -149,7 +170,7 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const postedRef = useRef<PostedFn>(() => {});
   const posted$ = useRef({ emit: ((ids, places) => postedRef.current(ids, places)) as PostedFn, on: (fn: PostedFn) => { postedRef.current = fn; } }).current;
   const hostApi = useRef({ use: (ids: string[]) => useHostsRef.current(ids), set: (fn: (ids: string[]) => void) => { useHostsRef.current = fn; } }).current;
-  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus, openGig, setOpenGig, editedGig, gigEdited, moving, setMoving,
+  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus, openGig, setOpenGig, editedGig, gigEdited, moving, setMoving, hirePins, setHirePins, hireOpen, openHire,
     hostPool, setHostPool, chosenHosts, setChosenHosts, hostsBusy, setHostsBusy, hostApi, activeSimId, setActiveSimId, simPins, setSimPins, simAreas, setSimAreas, pickedSim, pickSim, posted$ }}>{children}</Ctx.Provider>;
 }
 
