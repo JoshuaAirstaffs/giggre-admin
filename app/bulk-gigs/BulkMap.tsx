@@ -145,6 +145,8 @@ function SimAreasLayer({ areas, skip, drawing, onPick }: { areas: SimArea[]; ski
       // The name as text (never as HTML: names are typed by admins).
       const label = document.createElement("div");
       label.textContent = a.name;
+      // The InfoWindow is always white: dark text, whatever the page theme.
+      label.style.cssText = "color:#111827;font-size:12px;font-weight:600;padding:2px 4px;white-space:nowrap";
       const tip = new google.maps.InfoWindow({ content: label, disableAutoPan: true, headerDisabled: true });
       fill.addListener("mouseover", () => { tip.setPosition(areaCenter(a.area)); tip.open({ map }); });
       fill.addListener("mouseout", () => tip.close());

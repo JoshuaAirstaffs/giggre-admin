@@ -205,6 +205,8 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
     const accBusy = new Set<string>();
     let done = 0, ok = 0, failed = 0;
     const newIds: string[] = [];
+    // Where each post was put in the area (the post itself keeps only ~1 km).
+    const spots: Record<string, { lat: number; lng: number }> = {};
     setBusy(`Posting 0/${total}…`);
     try {
       await Promise.all(Array.from({ length: Math.min(PARALLEL, queue.length) }, async () => {
@@ -217,7 +219,7 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
           try {
             const body: HirePostIn = { workerId: p.workerId, name: p.name.trim(), message: p.message.trim(), skills: p.skills, lat: p.lat, lng: p.lng };
             const r = await hireApi<{ ok: boolean; id?: string; error?: string }>({ action: "create", post: body });
-            if (r.ok && r.id) { ok++; newIds.push(r.id); setSt(p.id, { state: "posted", postId: r.id }); }
+            if (r.ok && r.id) { ok++; newIds.push(r.id); spots[r.id] = { lat: p.lat, lng: p.lng }; setSt(p.id, { state: "posted", postId: r.id }); }
             else { failed++; setSt(p.id, { state: "failed", error: r.error ?? "Couldn't post." }); }
           } catch (e: any) {
             failed++; setSt(p.id, { state: "failed", error: e.message ?? "Couldn't post." });
@@ -234,7 +236,7 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
     // The posts just made become a card on the left (Post to Hire).
     if (newIds.length && drawn) {
       const town = await placeName(drawn, toPost.map((p) => ({ lat: p.lat, lng: p.lng })));
-      await hireApi({ action: "batchCreate", batch: { name: `${town ?? "Post to Hire"} · ${plural(newIds.length, "post")}`, country, area: drawn, postIds: newIds } })
+      await hireApi({ action: "batchCreate", batch: { name: `${town ?? "Post to Hire"} · ${plural(newIds.length, "post")}`, country, area: drawn, postIds: newIds, spots } })
         .catch((e) => toast.error("Posted, but the card wasn't saved", e.message));
     }
     mapCtx?.hireChange();

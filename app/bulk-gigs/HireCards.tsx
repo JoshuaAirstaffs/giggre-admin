@@ -37,7 +37,8 @@ const daysLeft = (ms: number) => Math.max(0, Math.ceil((ms - Date.now()) / 86_40
 
 /** How a saved post shows on the map. */
 export const hirePinOf = (p: HirePostView, account = ""): HirePin => ({
-  id: `post_${p.id}`, postId: p.id, lat: p.lat ?? 0, lng: p.lng ?? 0, name: p.name, message: p.message, skills: p.skills, account,
+  // Drawn where it was put in the area; older cards only have the ~1 km point.
+  id: `post_${p.id}`, postId: p.id, lat: p.spot?.lat ?? p.lat ?? 0, lng: p.spot?.lng ?? p.lng ?? 0, name: p.name, message: p.message, skills: p.skills, account,
   state: "posted", off: p.live ? undefined : p.status === "paused" ? "hidden" : "expired",
 });
 
