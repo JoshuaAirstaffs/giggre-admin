@@ -22,10 +22,12 @@ import { usableSkills } from "@/lib/genGigs";
 import type { HostGigsResult } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import type { HireInfo, HirePostIn } from "@/app/api/admin/bulk-gigs/hire-posts/route";
 import { hostsFromFound } from "./genHosts";
-import { inPolygon, polygonKm2, recommendedHirePosts, useMapArea, type HirePin } from "./mapArea";
+import { areaCenter, inPolygon, polygonKm2, recommendedHirePosts, useMapArea, type HirePin } from "./mapArea";
 import { crowdOf, crowdedPoints } from "./crowd";
 import { approx, generateHirePosts, type GenHirePost } from "./genHirePosts";
 import { HIRE, hireContactIn } from "./hireRules";
+import { HAS_GOOGLE_KEY, osmAddressesAt } from "./osmFallback";
+import type { GenPlace } from "@/app/api/admin/bulk-gigs/places/route";
 
 const IS_PROD = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID === "giggre-prod";
 const MAX_POSTS = 300;
@@ -47,6 +49,22 @@ async function hireApi<T>(body: object): Promise<T> {
   const data = await readApiJson<T & { error?: string }>(res);
   if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
   return data;
+}
+
+/** A short name for the card: the town at the middle of the area (best effort). */
+async function placeName(area: { lat: number; lng: number }[]): Promise<string | null> {
+  const c = areaCenter(area);
+  try {
+    let place: GenPlace | null = null;
+    if (!HAS_GOOGLE_KEY) place = (await osmAddressesAt([c]))[0] ?? null;
+    else {
+      const token = await auth.currentUser?.getIdToken();
+      const res = await fetch("/api/admin/bulk-gigs/places", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ points: [c] }) });
+      place = (await readApiJson<{ places?: (GenPlace | null)[] }>(res)).places?.[0] ?? null;
+    }
+    const p = place?.place as { city?: string; province?: string; region?: string } | undefined;
+    return p?.city || p?.province || p?.region || null;
+  } catch { return null; }
 }
 
 /** Why a post can't be saved as it is, or null (same checks as the route). */
@@ -106,6 +124,7 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
     id: p.id, lat: p.lat, lng: p.lng, name: p.name, message: p.message, skills: p.skills, account: p.workerLabel,
     state: st?.state === "posted" ? "posted" : st?.state === "posting" ? "posting" : st?.state === "failed" ? "failed" : "ready",
     note: st?.state === "failed" ? st.error : undefined,
+    postId: st?.state === "posted" ? st.postId : undefined,
   });
   useEffect(() => { mapCtx?.setHirePins(posts.map((p) => pinOf(p, status.get(p.id)))); }, [posts, status]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -168,6 +187,7 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
     const total = queue.length;
     const accBusy = new Set<string>();
     let done = 0, ok = 0, failed = 0;
+    const newIds: string[] = [];
     setBusy(`Posting 0/${total}…`);
     try {
       await Promise.all(Array.from({ length: Math.min(PARALLEL, queue.length) }, async () => {
@@ -180,7 +200,7 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
           try {
             const body: HirePostIn = { workerId: p.workerId, name: p.name.trim(), message: p.message.trim(), skills: p.skills, lat: p.lat, lng: p.lng };
             const r = await hireApi<{ ok: boolean; id?: string; error?: string }>({ action: "create", post: body });
-            if (r.ok && r.id) { ok++; setSt(p.id, { state: "posted", postId: r.id }); }
+            if (r.ok && r.id) { ok++; newIds.push(r.id); setSt(p.id, { state: "posted", postId: r.id }); }
             else { failed++; setSt(p.id, { state: "failed", error: r.error ?? "Couldn't post." }); }
           } catch (e: any) {
             failed++; setSt(p.id, { state: "failed", error: e.message ?? "Couldn't post." });
@@ -194,6 +214,13 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
       setBusy("");
     }
     hireApi<HireInfo>({ action: "info", workerIds: accounts.map((a) => a.id) }).then(setInfo).catch(() => {});
+    // The posts just made become a card on the left (Post to Hire).
+    if (newIds.length && drawn) {
+      const town = await placeName(drawn);
+      await hireApi({ action: "batchCreate", batch: { name: `${town ?? "Post to Hire"} · ${plural(newIds.length, "post")}`, country, area: drawn, postIds: newIds } })
+        .catch((e) => toast.error("Posted, but the card wasn't saved", e.message));
+    }
+    mapCtx?.hireChange();
     if (user && ok) {
       await writeLog({
         actorId: user.uid, actorName: user.displayName ?? user.email ?? "Admin", actorEmail: user.email ?? undefined, module: "gig_management",
@@ -220,6 +247,7 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
         }).catch(() => {});
       }
       toast.success(`${plural(r.deleted.length, "post")} deleted`);
+      mapCtx?.hireChange();
       hireApi<HireInfo>({ action: "info", workerIds: accounts.map((a) => a.id) }).then(setInfo).catch(() => {});
     } catch (e: any) {
       toast.error("Couldn't delete the posts", e.message);

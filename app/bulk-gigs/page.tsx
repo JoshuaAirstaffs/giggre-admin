@@ -12,6 +12,7 @@ import GigWorkbook from "./GigWorkbook";
 import BulkMap from "./BulkMap";
 import SimCards from "./SimCards";
 import GigDrawer from "./GigDrawer";
+import HireDrawer from "./HireDrawer";
 import { MapAreaProvider, useMapArea } from "./mapArea";
 import { BulkStyles } from "./bulkUi";
 
@@ -46,6 +47,7 @@ export default function BulkGigsPage() {
           <BulkMap />
           <SimCards />
           <GigDrawer />
+          <HireDrawer />
           {!panel && (
             <Fabs onOpen={() => setPanel(true)} />
           )}

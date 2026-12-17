@@ -6,7 +6,7 @@
 // finished area to adjust it, generated gigs as pins.
 
 import { useEffect, useRef, useState } from "react";
-import { HIRE_COLOR, PIN_LOOK, hireSvg, type HirePin, type SimArea, panelCover, pinSvg, pinText, workerSvg, type MapPin, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
+import { HIRE_COLOR, hireState, PIN_LOOK, hireSvg, type HirePin, type SimArea, panelCover, pinSvg, pinText, workerSvg, type MapPin, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
 import { loadLeaflet } from "./osmFallback";
 
 const AREA_COLOR = "#2563eb";
@@ -36,6 +36,8 @@ interface Props {
   users: { id: string; name: string; email: string; lat: number; lng: number }[];
   /** Post to Hire posts (generated or posted). */
   hirePins?: HirePin[];
+  /** A saved Post to Hire clicked: opens the post panel. */
+  onPickHire?: (postId: string) => void;
   userColor: string;
   focus: string | null;
   onPick: (id: string) => void;
@@ -45,7 +47,7 @@ interface Props {
   moveColor: string;
 }
 
-export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, simAreas, skipArea, onPickSim, users, userColor, hirePins, focus, onPick, moving, onMoved, moveColor }: Props) {
+export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, simAreas, skipArea, onPickSim, users, userColor, hirePins, onPickHire, focus, onPick, moving, onMoved, moveColor }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [L, setL] = useState<any>(null);
   const [error, setError] = useState("");
@@ -167,16 +169,19 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     layers.current.pins?.bringToFront?.();
   }, [L, users, userColor]);
 
-  // Post to Hire posts (teal megaphone badges).
+  // Post to Hire posts (teal megaphone badges); a saved one opens the post panel.
+  const pickHireRef = useRef(onPickHire);
+  pickHireRef.current = onPickHire;
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !L) return;
     layers.current.hire?.remove();
     layers.current.hire = L.layerGroup((hirePins ?? []).map((h) => {
       const size = h.id === focus ? 30 : 24;
-      const state = h.state === "posted" ? "Posted" : h.state === "posting" ? "Posting" : h.state === "failed" ? `Failed${h.note ? ` · ${h.note}` : ""}` : "Not posted yet";
-      return L.marker([h.lat, h.lng], { zIndexOffset: h.id === focus ? 900 : 0, icon: L.divIcon({ className: "", html: hireSvg(h.state === "failed" ? PIN_LOOK.failed.color : HIRE_COLOR, size), iconSize: [size, size], iconAnchor: [size / 2, size / 2], tooltipAnchor: [0, -size / 2] }) })
-        .bindTooltip(textEl(`${h.name}\n${h.message.length > 140 ? `${h.message.slice(0, 140)}…` : h.message}${h.skills.length ? `\n${h.skills.join(" · ")}` : ""}\nAccount: ${h.account}\nPost to Hire · ${state}`), { direction: "top", className: "bm-osm-tip" });
+      const state = hireState(h);
+      const m = L.marker([h.lat, h.lng], { zIndexOffset: h.id === focus ? 900 : 0, opacity: h.off ? 0.6 : 1, icon: L.divIcon({ className: "", html: hireSvg(h.state === "failed" ? PIN_LOOK.failed.color : h.off ? "#94a3b8" : HIRE_COLOR, size), iconSize: [size, size], iconAnchor: [size / 2, size / 2], tooltipAnchor: [0, -size / 2] }) })
+        .bindTooltip(textEl(`${h.name}\n${h.message.length > 140 ? `${h.message.slice(0, 140)}…` : h.message}${h.skills.length ? `\n${h.skills.join(" · ")}` : ""}${h.account ? `\nAccount: ${h.account}` : ""}\nPost to Hire · ${state}${h.postId ? "\nClick to view, edit or delete" : ""}`), { direction: "top", className: "bm-osm-tip" });
+      return h.postId ? m.on("click", () => pickHireRef.current?.(h.postId!)) : m;
     })).addTo(map);
   }, [L, hirePins, focus]);
 

@@ -10,7 +10,7 @@ import { APIProvider, AdvancedMarker, ColorScheme, InfoWindow, Map, useMap } fro
 import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
-import { HIRE_COLOR, PIN_LOOK, areaCenter, hireSvg, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, polygonKm2, recommendedHirePosts, useMapArea, workerSvg, type CircleDraft, type DrawMode, type HirePin, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
+import { HIRE_COLOR, PIN_LOOK, areaCenter, hireState, hireSvg, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, polygonKm2, recommendedHirePosts, useMapArea, workerSvg, type CircleDraft, type DrawMode, type HirePin, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
 import { distanceM } from "@/lib/genGigs";
 import OsmMap from "./OsmMap";
 import { useOnlineUsers } from "./onlineWorkers";
@@ -176,19 +176,26 @@ function PinMarker({ pin: g, focused, hovered, onHover, onPick }: {
   );
 }
 
+/** The Post to Hire badges: the open card's posts, and the batch just made (not twice). */
+const hirePinsOf = (card: HirePin[], made: HirePin[]) => {
+  const shown = new Set(card.map((h) => h.postId));
+  return [...card, ...made.filter((h) => !h.postId || !shown.has(h.postId))];
+};
+
 /** A Post to Hire: teal megaphone badge, centred on its (~1 km) spot; hover shows the post. */
-function HireMarker({ pin: h, focused, hovered, onHover }: { pin: HirePin; focused: boolean; hovered: boolean; onHover: (id: string | null) => void }) {
+function HireMarker({ pin: h, focused, hovered, onHover, onPick }: { pin: HirePin; focused: boolean; hovered: boolean; onHover: (id: string | null) => void; onPick: (postId: string) => void }) {
   return (
-    <AdvancedMarker position={{ lat: h.lat, lng: h.lng }} anchorLeft="-50%" anchorTop="-50%" zIndex={hovered ? 20 : focused ? 10 : 1}>
+    <AdvancedMarker position={{ lat: h.lat, lng: h.lng }} anchorLeft="-50%" anchorTop="-50%" zIndex={hovered ? 20 : focused ? 10 : 1} onClick={() => h.postId && onPick(h.postId)}>
       <div className="bm-pinwrap" onMouseEnter={() => onHover(h.id)} onMouseLeave={() => onHover(null)}>
-        <div className={focused ? "bm-focus" : ""} style={{ opacity: h.state === "posted" ? 1 : 0.8 }} dangerouslySetInnerHTML={{ __html: hireSvg(h.state === "failed" ? PIN_LOOK.failed.color : HIRE_COLOR, focused ? 30 : 24) }} />
+        <div className={focused ? "bm-focus" : ""} style={{ opacity: h.off ? 0.55 : h.state === "posted" ? 1 : 0.8 }} dangerouslySetInnerHTML={{ __html: hireSvg(h.state === "failed" ? PIN_LOOK.failed.color : h.off ? "#94a3b8" : HIRE_COLOR, focused ? 30 : 24) }} />
         {(hovered || focused) && (
           <div className="bm-hover">
             <b>{h.name}</b>
             <div style={{ whiteSpace: "normal" }}>{h.message.length > 140 ? `${h.message.slice(0, 140)}…` : h.message}</div>
             {h.skills.length > 0 && <div className="pay">{h.skills.join(" · ")}</div>}
-            <div>Account: {h.account}</div>
-            <div className="st"><i style={{ background: HIRE_COLOR }} />Post to Hire · {h.state === "posted" ? "Posted" : h.state === "posting" ? "Posting" : h.state === "failed" ? `Failed${h.note ? ` · ${h.note}` : ""}` : "Not posted yet"}</div>
+            {h.account && <div>Account: {h.account}</div>}
+            <div className="st"><i style={{ background: h.off ? "#94a3b8" : HIRE_COLOR }} />Post to Hire · {hireState(h)}</div>
+            {h.postId && <div className="go">Click to view, edit or delete</div>}
           </div>
         )}
       </div>
@@ -215,6 +222,7 @@ export default function BulkMap() {
   const countryNow = ctx?.country ?? "PH";
   const inCountry = useMemo(() => (pool ?? []).filter((h) => h.country === countryNow), [pool, countryNow]);
   const hireMode = ctx?.panelMode === "hire";
+  const hirePins = useMemo(() => hirePinsOf(ctx?.hireCardPins ?? [], ctx?.hirePins ?? []), [ctx?.hireCardPins, ctx?.hirePins]);
   // Post to Hire: 3 live posts per account, so the accounts needed for the recommended posts.
   const recHosts = areaNow && inCountry.length
     ? hireMode ? Math.max(1, Math.min(inCountry.length, Math.ceil(recommendedHirePosts(polygonKm2(areaNow)) / 3))) : recommendedHosts(recommendedGigs(polygonKm2(areaNow)), inCountry.length)
@@ -465,7 +473,7 @@ export default function BulkMap() {
                 </div>
               </InfoWindow>
             )}
-            {(ctx?.hirePins ?? []).map((h) => <HireMarker key={h.id} pin={h} focused={h.id === ctx?.focus} hovered={h.id === hoverPin} onHover={setHoverPin} />)}
+            {hirePins.map((h) => <HireMarker key={h.id} pin={h} focused={h.id === ctx?.focus} hovered={h.id === hoverPin} onHover={setHoverPin} onPick={(id) => ctx?.setOpenHirePost(id)} />)}
             {shownPins.map((g) => <PinMarker key={g.id} pin={g} focused={g.id === ctx.focus} hovered={g.id === hoverPin} onHover={setHoverPin} onPick={pickPin} />)}
             {ctx.moving && (
               <AdvancedMarker position={{ lat: ctx.moving.lat, lng: ctx.moving.lng }} draggable zIndex={30} title="Drag to the gig's new spot"
@@ -477,7 +485,7 @@ export default function BulkMap() {
         </APIProvider>
       ) : (
         // No Google key (local testing): OpenStreetMap instead, same tools.
-        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={shownPins} moving={ctx.moving} onMoved={(p) => ctx.moving && ctx.setMoving({ ...ctx.moving, ...p })} moveColor={MOVE_COLOR} simAreas={ctx.simAreas} skipArea={ctx.activeSimId} onPickSim={ctx.pickSim} users={online.users} userColor={USER_COLOR} hirePins={ctx?.hirePins ?? []} focus={ctx.focus} onPick={(id) => { const p = pins.find((x) => x.id === id); if (p) pickPin(p); }} />
+        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={shownPins} moving={ctx.moving} onMoved={(p) => ctx.moving && ctx.setMoving({ ...ctx.moving, ...p })} moveColor={MOVE_COLOR} simAreas={ctx.simAreas} skipArea={ctx.activeSimId} onPickSim={ctx.pickSim} users={online.users} userColor={USER_COLOR} hirePins={hirePins} onPickHire={(id) => ctx?.setOpenHirePost(id)} focus={ctx.focus} onPick={(id) => { const p = pins.find((x) => x.id === id); if (p) pickPin(p); }} />
       )}
 
       {slot ? createPortal(tools, slot) : tools}

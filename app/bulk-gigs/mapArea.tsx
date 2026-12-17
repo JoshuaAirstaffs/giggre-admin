@@ -67,7 +67,15 @@ export const HIRE_COLOR = "#0d9488";
 export const recommendedHirePosts = (km2: number) => Math.max(3, Math.min(60, Math.round(recommendedGigs(km2) / 4)));
 
 /** A Post to Hire shown on the map (generated, posting or posted). */
-export interface HirePin { id: string; lat: number; lng: number; name: string; message: string; skills: string[]; account: string; state: PinState; note?: string }
+export interface HirePin { id: string; lat: number; lng: number; name: string; message: string; skills: string[]; account: string; state: PinState; note?: string;
+  /** The saved post (hire_posts doc id): click opens it in the post panel. */
+  postId?: string;
+  /** Saved but hidden from hosts (paused) or past its 14 days. */
+  off?: "hidden" | "expired" }
+
+/** A Post to Hire's state in words. */
+export const hireState = (h: HirePin) =>
+  h.off === "hidden" ? "Hidden from hosts" : h.off === "expired" ? "Ended (14 days)" : h.state === "posted" ? "Live" : h.state === "posting" ? "Posting" : h.state === "failed" ? `Failed${h.note ? ` · ${h.note}` : ""}` : "Not posted yet";
 
 /** Tooltip text for a pin. */
 export const pinText = (p: MapPin) =>
@@ -135,6 +143,15 @@ interface MapAreaValue {
   /** Opens the settings panel at Create Post to Hire. */
   hireOpen: number;
   openHire: () => void;
+  /** The open Post to Hire card's posts on the map. */
+  hireCardPins: HirePin[];
+  setHireCardPins: (p: HirePin[]) => void;
+  /** A Post to Hire opened in the right-side post panel (view / edit / delete), by post id. */
+  openHirePost: string | null;
+  setOpenHirePost: (id: string | null) => void;
+  /** Goes up when posts are made, edited or deleted: the cards reload. */
+  hireChanged: number;
+  hireChange: () => void;
   /** What the settings panel shows: gig tools, or only Create Post to Hire. */
   panelMode: "gigs" | "hire";
   setPanelMode: (m: "gigs" | "hire") => void;
@@ -159,6 +176,10 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const [moving, setMoving] = useState<{ id: string; lat: number; lng: number } | null>(null);
   const [hirePins, setHirePins] = useState<HirePin[]>([]);
   const [hireOpen, setHireOpen] = useState(0);
+  const [hireCardPins, setHireCardPins] = useState<HirePin[]>([]);
+  const [openHirePost, setOpenHirePost] = useState<string | null>(null);
+  const [hireChanged, setHireChanged] = useState(0);
+  const hireChange = () => setHireChanged((n) => n + 1);
   const [panelMode, setPanelMode] = useState<"gigs" | "hire">("gigs");
   const openHire = () => { setPanelMode("hire"); setHireOpen((n) => n + 1); };
   const gigEdited = (id: string) => setEditedGig((e) => ({ id, n: (e?.n ?? 0) + 1 }));
@@ -176,7 +197,7 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const postedRef = useRef<PostedFn>(() => {});
   const posted$ = useRef({ emit: ((ids, places) => postedRef.current(ids, places)) as PostedFn, on: (fn: PostedFn) => { postedRef.current = fn; } }).current;
   const hostApi = useRef({ use: (ids: string[]) => useHostsRef.current(ids), set: (fn: (ids: string[]) => void) => { useHostsRef.current = fn; } }).current;
-  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus, openGig, setOpenGig, editedGig, gigEdited, moving, setMoving, hirePins, setHirePins, hireOpen, openHire, panelMode, setPanelMode,
+  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus, openGig, setOpenGig, editedGig, gigEdited, moving, setMoving, hirePins, setHirePins, hireOpen, openHire, panelMode, setPanelMode, hireCardPins, setHireCardPins, openHirePost, setOpenHirePost, hireChanged, hireChange,
     hostPool, setHostPool, chosenHosts, setChosenHosts, hostsBusy, setHostsBusy, hostApi, activeSimId, setActiveSimId, simPins, setSimPins, simAreas, setSimAreas, pickedSim, pickSim, posted$ }}>{children}</Ctx.Provider>;
 }
 

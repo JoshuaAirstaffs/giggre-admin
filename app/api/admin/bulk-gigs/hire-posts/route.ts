@@ -5,7 +5,17 @@
 //   { action: "info",   workerIds }  → each account's posts (slots used, live),
 //                                      live posts in the whole app, names in use
 //   { action: "create", post }       → one post, checked like the app does
-//   { action: "delete", ids }        → deletes posts (and their views)
+//   { action: "delete", ids }        → deletes posts (and their views), and takes
+//                                      them off their cards
+//   { action: "get", id }            → one post, with the account behind it
+//   { action: "update", id, patch }  → name, message, skills, live / hidden
+//   { action: "batches" }            → the cards: each Create Post to Hire batch
+//                                      with its posts
+//   { action: "batchCreate", batch } → a card for posts just made
+//   { action: "batchDelete", id }    → a card and its posts
+//
+// Cards are kept in gig_simulations_config/hire/batches (admin only; the app
+// never reads them), so the posts carry only the app's own fields.
 //
 // The admin SDK skips firestore.rules, so this route keeps the same rules
 // (giggre_app firestore.rules → hire_posts, hire_post.dart):
@@ -28,6 +38,7 @@ import { HIRE, hireContactIn, hireSlotIds } from "@/app/bulk-gigs/hireRules";
 export const maxDuration = 60;
 
 const COL = "hire_posts";
+const BATCHES = "gig_simulations_config/hire/batches";
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const POST_ID_RE = /^[A-Za-z0-9_-]{1,128}_(10|[1-9])$/;
 const MAX_WORKERS = 300;
@@ -57,6 +68,65 @@ export interface HireInfo {
   liveInApp: number;
   /** Names on live posts, so new ones don't repeat them. */
   names: string[];
+}
+
+/** A post as the map's cards and post panel show it. */
+export interface HirePostView {
+  id: string;
+  exists: boolean;
+  workerId: string;
+  name: string;
+  message: string;
+  skills: string[];
+  lat: number | null;
+  lng: number | null;
+  status: string;
+  /** Active and not expired (what hosts see). */
+  live: boolean;
+  createdAt: number | null;
+  updatedAt: number | null;
+  expiresAt: number | null;
+  views: number;
+}
+
+export interface HireBatch {
+  id: string;
+  name: string;
+  country: string;
+  area: { lat: number; lng: number }[];
+  createdAt: number | null;
+  createdBy: string;
+  posts: HirePostView[];
+}
+
+const ms = (t: unknown) => (t as Timestamp | undefined)?.toMillis?.() ?? null;
+
+function viewOf(id: string, d: FirebaseFirestore.DocumentData | undefined): HirePostView {
+  if (!d) return { id, exists: false, workerId: "", name: "", message: "", skills: [], lat: null, lng: null, status: "deleted", live: false, createdAt: null, updatedAt: null, expiresAt: null, views: 0 };
+  const loc = d.location as GeoPoint | undefined;
+  return {
+    id, exists: true, workerId: String(d.workerId ?? ""), name: String(d.name ?? ""), message: String(d.message ?? ""),
+    skills: Array.isArray(d.skills) ? d.skills.map(String) : [], lat: loc?.latitude ?? null, lng: loc?.longitude ?? null,
+    status: String(d.status ?? "active"), live: isLive(d), createdAt: ms(d.createdAt), updatedAt: ms(d.updatedAt), expiresAt: ms(d.expiresAt),
+    views: Number(d.viewCount ?? 0),
+  };
+}
+
+/** Takes deleted posts off every card that lists them. */
+async function offCards(ids: string[]) {
+  for (const id of ids) {
+    const cards = await adminDb.collection(BATCHES).where("postIds", "array-contains", id).get();
+    await Promise.all(cards.docs.map((c) => c.ref.update({ postIds: FieldValue.arrayRemove(id) })));
+  }
+}
+
+async function deletePost(id: string) {
+  const ref = adminDb.doc(`${COL}/${id}`);
+  const views = await ref.collection("views").limit(450).get();
+  const batch = adminDb.batch();
+  views.docs.forEach((d) => batch.delete(d.ref));
+  batch.delete(ref);
+  await batch.commit();
 }
 
 export interface HirePostIn {
@@ -141,16 +211,103 @@ export async function POST(req: NextRequest) {
     if (body.action === "delete") {
       const ids: string[] = (Array.isArray(body.ids) ? body.ids : []).filter((x: unknown) => typeof x === "string" && POST_ID_RE.test(x)).slice(0, 500);
       const deleted: string[] = [];
-      for (const id of ids) {
-        const ref = adminDb.doc(`${COL}/${id}`);
-        const views = await ref.collection("views").limit(450).get();
-        const batch = adminDb.batch();
-        views.docs.forEach((d) => batch.delete(d.ref));
-        batch.delete(ref);
-        await batch.commit();
-        deleted.push(id);
-      }
+      for (const id of ids) { await deletePost(id); deleted.push(id); }
+      await offCards(deleted);
       return NextResponse.json({ deleted });
+    }
+
+    if (body.action === "get") {
+      const id = String(body.id ?? "");
+      if (!POST_ID_RE.test(id)) return NextResponse.json({ error: "Bad post id" }, { status: 400 });
+      const post = viewOf(id, (await adminDb.doc(`${COL}/${id}`).get()).data());
+      const u = post.workerId ? (await adminDb.doc(`users/${post.workerId}`).get()).data() : undefined;
+      return NextResponse.json({ post, account: u ? { id: post.workerId, name: String(u.name ?? ""), email: String(u.email ?? "") } : null });
+    }
+
+    if (body.action === "update") {
+      const id = String(body.id ?? "");
+      if (!POST_ID_RE.test(id)) return NextResponse.json({ error: "Bad post id" }, { status: 400 });
+      const patch = (body.patch ?? {}) as Partial<{ name: string; message: string; skills: string[]; status: string }>;
+      const ref = adminDb.doc(`${COL}/${id}`);
+      const cur = (await ref.get()).data();
+      if (!cur) return NextResponse.json({ ok: false, error: "This post was deleted." });
+      const next: HirePostIn = {
+        workerId: String(cur.workerId), name: patch.name ?? String(cur.name ?? ""), message: patch.message ?? String(cur.message ?? ""),
+        skills: patch.skills ?? (Array.isArray(cur.skills) ? cur.skills.map(String) : []),
+        lat: (cur.location as GeoPoint).latitude, lng: (cur.location as GeoPoint).longitude,
+      };
+      const bad = await problemOf(next);
+      if (bad) return NextResponse.json({ ok: false, error: bad });
+      const status = patch.status ?? String(cur.status ?? "active");
+      if (status !== "active" && status !== "paused") return NextResponse.json({ ok: false, error: "Status must be live or hidden." });
+      // Like the app: editing the words keeps it up another 14 days; hiding / showing doesn't.
+      const contentChanged = next.name.trim() !== cur.name || next.message.trim() !== cur.message ||
+        JSON.stringify(next.skills.map((x) => x.trim())) !== JSON.stringify(cur.skills ?? []);
+      const res = await adminDb.runTransaction(async (tx) => {
+        if (status === "active" && cur.status !== "active") {
+          const mine = await tx.get(adminDb.collection(COL).where("workerId", "==", next.workerId));
+          const live = mine.docs.filter((d) => d.id !== id && isLive(d.data())).length;
+          if (live >= HIRE.maxLive) return `This account already has ${HIRE.maxLive} live posts. Hide or delete one first.`;
+        }
+        tx.update(ref, {
+          name: next.name.trim(), message: next.message.trim(), skills: next.skills.map((x) => x.trim()), status,
+          updatedAt: FieldValue.serverTimestamp(),
+          ...(contentChanged || (status === "active" && !isLive(cur)) ? { expiresAt: Timestamp.fromMillis(Date.now() + HIRE.days * 86_400_000) } : {}),
+        });
+        return null;
+      });
+      if (res) return NextResponse.json({ ok: false, error: res });
+      return NextResponse.json({ ok: true, post: viewOf(id, (await ref.get()).data()) });
+    }
+
+    if (body.action === "batches") {
+      const cards = await adminDb.collection(BATCHES).orderBy("createdAt", "desc").limit(200).get();
+      const allIds = [...new Set(cards.docs.flatMap((c) => (c.data().postIds as string[] | undefined) ?? []))].filter((x) => POST_ID_RE.test(x));
+      const docs = new Map<string, FirebaseFirestore.DocumentData | undefined>();
+      for (let i = 0; i < allIds.length; i += 300) {
+        const got = await adminDb.getAll(...allIds.slice(i, i + 300).map((x) => adminDb.doc(`${COL}/${x}`)));
+        got.forEach((g) => docs.set(g.id, g.data()));
+      }
+      const batches: HireBatch[] = cards.docs.map((c) => {
+        const d = c.data();
+        return {
+          id: c.id, name: String(d.name ?? "Post to Hire"), country: String(d.country ?? "PH"), area: Array.isArray(d.area) ? d.area : [],
+          createdAt: ms(d.createdAt), createdBy: String(d.createdBy ?? ""),
+          posts: ((d.postIds as string[] | undefined) ?? []).filter((x) => POST_ID_RE.test(x)).map((x) => viewOf(x, docs.get(x))),
+        };
+      });
+      return NextResponse.json({ batches });
+    }
+
+    if (body.action === "batchCreate") {
+      const b = body.batch ?? {};
+      const postIds: string[] = (Array.isArray(b.postIds) ? b.postIds : []).filter((x: unknown) => typeof x === "string" && POST_ID_RE.test(x)).slice(0, 1000);
+      const area = (Array.isArray(b.area) ? b.area : []).filter((p: any) => Number.isFinite(p?.lat) && Number.isFinite(p?.lng)).slice(0, 200).map((p: any) => ({ lat: p.lat, lng: p.lng }));
+      if (!postIds.length) return NextResponse.json({ error: "No posts" }, { status: 400 });
+      const ref = await adminDb.collection(BATCHES).add({
+        name: String(b.name ?? "Post to Hire").slice(0, 80), country: b.country === "US" ? "US" : "PH", area, postIds,
+        createdAt: FieldValue.serverTimestamp(), createdBy: who.uid,
+      });
+      return NextResponse.json({ id: ref.id });
+    }
+
+    if (body.action === "batchRename") {
+      const id = String(body.id ?? "");
+      const name = String(body.name ?? "").trim().slice(0, 80);
+      if (!ID_RE.test(id) || !name) return NextResponse.json({ error: "Bad request" }, { status: 400 });
+      await adminDb.doc(`${BATCHES}/${id}`).update({ name });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (body.action === "batchDelete") {
+      const id = String(body.id ?? "");
+      if (!ID_RE.test(id)) return NextResponse.json({ error: "Bad card id" }, { status: 400 });
+      const ref = adminDb.doc(`${BATCHES}/${id}`);
+      const ids = (((await ref.get()).data()?.postIds as string[] | undefined) ?? []).filter((x) => POST_ID_RE.test(x));
+      for (const x of ids) await deletePost(x);
+      await ref.delete();
+      await offCards(ids);
+      return NextResponse.json({ deleted: ids });
     }
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });

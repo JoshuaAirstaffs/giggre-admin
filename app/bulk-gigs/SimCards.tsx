@@ -18,6 +18,7 @@ import { addGigs, isLive, prepare, readyCount, removeGigs, simApi, simWeather, s
 import { isDue, nextStepAt } from "./simTiming";
 import { inPolygon, payText, useMapArea, whenText } from "./mapArea";
 import { Flag } from "./flags";
+import HireCards from "./HireCards";
 
 /** How often the page checks whether a running simulation is due (and redraws the countdown). */
 const CHECK_MS = 1000;
@@ -426,6 +427,7 @@ export default function SimCards() {
                 </div>
               );
             })}
+          <HireCards />
         </div>
         <div className="sc-runner">
           <b><KeyRound size={13} /> 24/7 runner</b>
