@@ -2,7 +2,7 @@
 
 // Post to Hire cards, in the left sidebar under the gig simulations: one card
 // per Create Post to Hire batch (no simulation: posts end by themselves after
-// 14 days, as in the app). Every card's posts (teal megaphone badges) and area
+// 14 days, as in the app). Every card's posts (blue megaphone badges) and area
 // (blue dashed outline) are always on the map; opening a card makes its area the map's area; hovering a badge shows the post, clicking it opens the
 // post panel (HireDrawer) to edit or delete it. The cards live in
 // gig_simulations_config/hire/batches (api/admin/bulk-gigs/hire-posts).
@@ -141,7 +141,7 @@ export default function HireCards() {
                   <span>{GEN_COUNTRIES[b.country as GenCountry] ?? b.country} · <b style={{ color: "var(--text-primary)" }}>{live}</b> live{hidden ? ` · ${hidden} hidden` : ""}{expired ? ` · ${expired} ended` : ""}</span>
                   {ends.length > 0 && <span>Ends by itself in {daysLeft(Math.min(...ends))}–{daysLeft(Math.max(...ends))} days (14 days after posting or editing)</span>}
                   <span>{plural(alive.reduce((n, p) => n + p.views, 0), "view")} by hosts · made {b.createdAt ? new Date(b.createdAt).toLocaleDateString() : "—"}</span>
-                  <span style={{ fontSize: 11 }}>Hover a teal badge on the map to see the post; click it to edit or delete it.</span>
+                  <span style={{ fontSize: 11 }}>Hover a blue badge on the map to see the post; click it to edit or delete it.</span>
                   <div style={{ display: "flex", flexDirection: "column", gap: 2, maxHeight: 220, overflowY: "auto" }}>
                     {alive.map((p) => (
                       <button key={p.id} type="button" className="sc-btn" style={{ justifyContent: "space-between", border: 0, background: ctx.openHirePost === p.id ? "var(--bg-elevated)" : "transparent", padding: "3px 4px" }}

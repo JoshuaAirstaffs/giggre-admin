@@ -206,7 +206,7 @@ function fanOut(pins: HirePin[]): HirePin[] {
   }));
 }
 
-/** A Post to Hire: teal megaphone badge, centred on its (~1 km) spot; hover shows the post. */
+/** A Post to Hire: blue megaphone badge, centred on its (~1 km) spot; hover shows the post. */
 function HireMarker({ pin: h, focused, hovered, onHover, onPick }: { pin: HirePin; focused: boolean; hovered: boolean; onHover: (id: string | null) => void; onPick: (postId: string) => void }) {
   return (
     <AdvancedMarker position={{ lat: h.lat, lng: h.lng }} anchorLeft="-50%" anchorTop="-50%" zIndex={hovered ? 20 : focused ? 10 : 1} onClick={() => h.postId && onPick(h.postId)}>

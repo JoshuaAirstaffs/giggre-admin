@@ -30,9 +30,10 @@ export interface MapPin { id: string; lat: number; lng: number; title: string; h
   flash?: "new" | "gone" }
 
 export const PIN_LOOK: Record<PinState, { color: string; label: string }> = {
-  ready: { color: "#f97316", label: "Generated, not posted" },
-  posting: { color: "#2563eb", label: "Posting" },
-  posted: { color: "#16a34a", label: "Posted" },
+  // Gigs are orange (Post to Hire is blue): light orange until posted.
+  ready: { color: "#fdba74", label: "Generated, not posted" },
+  posting: { color: "#fb923c", label: "Posting" },
+  posted: { color: "#f97316", label: "Posted" },
   duplicate: { color: "#a16207", label: "Already posted" },
   failed: { color: "#dc2626", label: "Failed" },
 };
@@ -72,7 +73,7 @@ export function hireLook(h: HirePin): { color: string; draft: boolean; opacity: 
   return { color: HIRE_COLOR, draft: true, opacity: h.unchecked ? 0.35 : h.state === "posting" ? 0.7 : 1 };
 }
 
-export const HIRE_COLOR = "#0d9488";
+export const HIRE_COLOR = "#2563eb";
 /** Post to Hire for a drawn area: about a quarter of the recommended gigs, 3–60. */
 export const recommendedHirePosts = (km2: number) => Math.max(3, Math.min(60, Math.round(recommendedGigs(km2) / 4)));
 

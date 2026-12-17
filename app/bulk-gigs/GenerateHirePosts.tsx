@@ -287,18 +287,18 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
         .hp-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
         .hp-card { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-surface); }
         .hp-card.off { opacity: .55; }
-        .hp-card.on { border-color: #0d9488; }
+        .hp-card.on { border-color: #2563eb; }
         .hp-card input[type=text], .hp-card textarea { width: 100%; font: inherit; font-size: 12.5px; padding: 5px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-primary); }
         .hp-card textarea { resize: vertical; min-height: 54px; margin-top: 6px; }
         .hp-name { font-weight: 600; }
         .hp-meta { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; font-size: 11.5px; color: var(--text-secondary); align-items: center; }
-        .hp-chip { padding: 2px 8px; border-radius: 20px; background: color-mix(in srgb, #0d9488 14%, transparent); color: #0f766e; font-weight: 600; }
+        .hp-chip { padding: 2px 8px; border-radius: 20px; background: color-mix(in srgb, #2563eb 14%, transparent); color: #1d4ed8; font-weight: 600; }
         .hp-x { display: inline-flex; padding: 3px; border-radius: 6px; color: var(--text-muted); background: none; border: 0; cursor: pointer; align-self: start; }
         .hp-x:hover { color: var(--red); }
       `}</style>
 
       <div className="dh-head">
-        <span className="dh-num" style={{ background: "#0d9488" }}><Megaphone size={14} /></span>
+        <span className="dh-num" style={{ background: "#2563eb" }}><Megaphone size={14} /></span>
         <div className="txt">
           <h3>Create Post to Hire</h3>
           <p>
@@ -363,7 +363,7 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
                 {counts.failed > 0 && <span className="wb-chip err"><AlertTriangle size={12} /> {counts.failed} failed</span>}
                 {!busy && <button type="button" className="dh-link" onClick={() => setChecked(checked.size === posts.length ? new Set() : new Set(posts.map((p) => p.id)))}>{checked.size === posts.length ? "Uncheck all" : "Check all"}</button>}
               </div>
-              <p className="wb-note" style={{ margin: "6px 0 0" }}>Check the posts to keep; you can change a name or a message before posting. On the map they are draft badges (white, dashed) until posted; posted ones turn solid teal (live). Unticked drafts fade.</p>
+              <p className="wb-note" style={{ margin: "6px 0 0" }}>Check the posts to keep; you can change a name or a message before posting. On the map they are draft badges (white, dashed) until posted; posted ones turn solid blue (live). Unticked drafts fade.</p>
               <div className="hp-list">
                 {posts.map((p) => {
                   const st = status.get(p.id);
