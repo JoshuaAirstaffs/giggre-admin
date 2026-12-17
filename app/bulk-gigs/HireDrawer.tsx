@@ -1,6 +1,6 @@
 "use client";
 
-// The right-side Post to Hire panel of the map: click a teal megaphone badge
+// The right-side Post to Hire panel of the map: click a blue megaphone badge
 // to see the post, edit it (name, message, up to 3 skills, live or hidden) or
 // delete it. Saved through api/admin/bulk-gigs/hire-posts, which keeps the
 // app's rules (hireRules.ts). Uses the gig panel's styles (gd-*, GigDrawer.tsx,

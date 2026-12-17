@@ -169,7 +169,7 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     layers.current.pins?.bringToFront?.();
   }, [L, users, userColor]);
 
-  // Post to Hire posts (teal megaphone badges); a saved one opens the post panel.
+  // Post to Hire posts (blue megaphone badges); a saved one opens the post panel.
   const pickHireRef = useRef(onPickHire);
   pickHireRef.current = onPickHire;
   useEffect(() => {
