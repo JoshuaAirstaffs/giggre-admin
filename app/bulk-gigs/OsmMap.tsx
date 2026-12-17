@@ -6,7 +6,7 @@
 // finished area to adjust it, generated gigs as pins.
 
 import { useEffect, useRef, useState } from "react";
-import { HIRE_COLOR, hireState, PIN_LOOK, hireSvg, type HirePin, type SimArea, panelCover, pinSvg, pinText, workerSvg, type MapPin, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
+import { hireLook, hireState, PIN_LOOK, hireSvg, type HirePin, type SimArea, panelCover, pinSvg, pinText, workerSvg, type MapPin, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
 import { loadLeaflet } from "./osmFallback";
 
 const AREA_COLOR = "#2563eb";
@@ -179,7 +179,8 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     layers.current.hire = L.layerGroup((hirePins ?? []).map((h) => {
       const size = h.id === focus ? 30 : 24;
       const state = hireState(h);
-      const m = L.marker([h.lat, h.lng], { zIndexOffset: h.id === focus ? 900 : 0, opacity: h.off ? 0.6 : 1, icon: L.divIcon({ className: "", html: hireSvg(h.state === "failed" ? PIN_LOOK.failed.color : h.off ? "#94a3b8" : HIRE_COLOR, size), iconSize: [size, size], iconAnchor: [size / 2, size / 2], tooltipAnchor: [0, -size / 2] }) })
+      const look = hireLook(h);
+      const m = L.marker([h.lat, h.lng], { zIndexOffset: h.id === focus ? 900 : 0, opacity: look.opacity, icon: L.divIcon({ className: "", html: hireSvg(look.color, size, look.draft), iconSize: [size, size], iconAnchor: [size / 2, size / 2], tooltipAnchor: [0, -size / 2] }) })
         .bindTooltip(textEl(`${h.name}\n${h.message.length > 140 ? `${h.message.slice(0, 140)}…` : h.message}${h.skills.length ? `\n${h.skills.join(" · ")}` : ""}${h.account ? `\nAccount: ${h.account}` : ""}\nPost to Hire · ${state}${h.postId ? "\nClick to view, edit or delete" : ""}`), { direction: "top", className: "bm-osm-tip" });
       return h.postId ? m.on("click", () => pickHireRef.current?.(h.postId!)) : m;
     })).addTo(map);

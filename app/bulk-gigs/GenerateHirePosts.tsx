@@ -98,6 +98,10 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
   const stopRef = useRef(false);
   const boxRef = useRef<HTMLElement>(null);
 
+  // A new area: the workers are picked again by hand (Use … recommended) before Generate.
+  const picked = mapCtx?.hirePicked ?? true;
+  const areaKey = drawn ? JSON.stringify(drawn) : "";
+  useEffect(() => { mapCtx?.setHirePicked(false); }, [areaKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // "Create Post to Hire" on the map opens the panel here.
   useEffect(() => { if (mapCtx?.hireOpen) setTimeout(() => boxRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 250); }, [mapCtx?.hireOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -130,8 +134,10 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
     state: st?.state === "posted" ? "posted" : st?.state === "posting" ? "posting" : st?.state === "failed" ? "failed" : "ready",
     note: st?.state === "failed" ? st.error : undefined,
     postId: st?.state === "posted" ? st.postId : undefined,
+    unchecked: !checked.has(p.id) && st?.state !== "posted",
   });
-  useEffect(() => { mapCtx?.setHirePins(posts.map((p) => pinOf(p, status.get(p.id)))); }, [posts, status]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Drafts (dashed) until posted; posted ones turn solid (live).
+  useEffect(() => { mapCtx?.setHirePins(posts.map((p) => pinOf(p, status.get(p.id)))); }, [posts, status, checked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Generate ─────────────────────────────────────────────────────────────
   const generate = async () => {
@@ -328,11 +334,15 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
               </span>
             )}
             <Button variant={posts.length ? "secondary" : "primary"} size="sm" icon={posts.length ? Shuffle : Megaphone}
-              disabled={!!busy || !drawn || !count || !usable.length || capacity === 0} onClick={generate}>
+              disabled={!!busy || !drawn || !picked || !count || !usable.length || capacity === 0} onClick={generate}>
               {posts.length ? "Generate again" : "Generate Post to Hire"}
             </Button>
             {busy && !posts.length && <><Button variant="ghost" size="sm" onClick={() => { stopRef.current = true; }}>Stop</Button><span className="wb-note">{busy}</span></>}
           </div>
+          {drawn && !picked && (
+            <div className="wb-warn" style={{ marginTop: 8 }}><AlertTriangle size={12} style={{ flexShrink: 0, marginTop: 2 }} />
+              Pick the workers first: click <b>Use … recommended</b> (or Use all) under the area above. Then Generate.</div>
+          )}
           {appRoom != null && count != null && count > appRoom && (
             <div className="wb-warn" style={{ marginTop: 8 }}><AlertTriangle size={12} style={{ flexShrink: 0, marginTop: 2 }} />
               The app has {plural(info!.liveInApp, "live post")} now and its Workers for Hire list reads only the first {HIRE.appReads} (in no set order).
@@ -351,7 +361,7 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
                 {counts.failed > 0 && <span className="wb-chip err"><AlertTriangle size={12} /> {counts.failed} failed</span>}
                 {!busy && <button type="button" className="dh-link" onClick={() => setChecked(checked.size === posts.length ? new Set() : new Set(posts.map((p) => p.id)))}>{checked.size === posts.length ? "Uncheck all" : "Check all"}</button>}
               </div>
-              <p className="wb-note" style={{ margin: "6px 0 0" }}>Check the posts to keep; you can change a name or a message before posting. Shown on the map as teal megaphone badges.</p>
+              <p className="wb-note" style={{ margin: "6px 0 0" }}>Check the posts to keep; you can change a name or a message before posting. On the map they are draft badges (white, dashed) until posted; posted ones turn solid teal (live). Unticked drafts fade.</p>
               <div className="hp-list">
                 {posts.map((p) => {
                   const st = status.get(p.id);

@@ -10,7 +10,7 @@ import { APIProvider, AdvancedMarker, ColorScheme, InfoWindow, Map, useMap } fro
 import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
-import { HIRE_COLOR, PIN_LOOK, areaCenter, hireState, hireSvg, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, polygonKm2, recommendedHirePosts, useMapArea, workerSvg, type CircleDraft, type DrawMode, type HirePin, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
+import { HIRE_COLOR, PIN_LOOK, areaCenter, hireLook, hireState, hireSvg, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, polygonKm2, recommendedHirePosts, useMapArea, workerSvg, type CircleDraft, type DrawMode, type HirePin, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
 import { distanceM } from "@/lib/genGigs";
 import OsmMap from "./OsmMap";
 import { useOnlineUsers } from "./onlineWorkers";
@@ -206,14 +206,14 @@ function HireMarker({ pin: h, focused, hovered, onHover, onPick }: { pin: HirePi
   return (
     <AdvancedMarker position={{ lat: h.lat, lng: h.lng }} anchorLeft="-50%" anchorTop="-50%" zIndex={hovered ? 20 : focused ? 10 : 1} onClick={() => h.postId && onPick(h.postId)}>
       <div className="bm-pinwrap" onMouseEnter={() => onHover(h.id)} onMouseLeave={() => onHover(null)}>
-        <div className={focused ? "bm-focus" : ""} style={{ opacity: h.off ? 0.55 : h.state === "posted" ? 1 : 0.8 }} dangerouslySetInnerHTML={{ __html: hireSvg(h.state === "failed" ? PIN_LOOK.failed.color : h.off ? "#94a3b8" : HIRE_COLOR, focused ? 30 : 24) }} />
+        <div className={focused ? "bm-focus" : ""} style={{ opacity: hireLook(h).opacity }} dangerouslySetInnerHTML={{ __html: hireSvg(hireLook(h).color, focused ? 30 : 24, hireLook(h).draft) }} />
         {(hovered || focused) && (
           <div className="bm-hover">
             <b>{h.name}</b>
             <div style={{ whiteSpace: "normal" }}>{h.message.length > 140 ? `${h.message.slice(0, 140)}…` : h.message}</div>
             {h.skills.length > 0 && <div className="pay">{h.skills.join(" · ")}</div>}
             {h.account && <div>Account: {h.account}</div>}
-            <div className="st"><i style={{ background: h.off ? "#94a3b8" : HIRE_COLOR }} />Post to Hire · {hireState(h)}</div>
+            <div className="st"><i style={{ background: hireLook(h).draft ? "#fff" : hireLook(h).color, border: `1.5px ${hireLook(h).draft ? "dashed" : "solid"} ${hireLook(h).color}` }} />Post to Hire · {hireState(h)}</div>
             {h.postId && <div className="go">Click to view, edit or delete</div>}
           </div>
         )}
@@ -257,7 +257,7 @@ export default function BulkMap() {
   };
   // A new area with no hosts of its country in use yet: pick the recommended ones.
   useEffect(() => {
-    if (!areaNow || !recHosts || ctx?.hostsBusy || chosenHere.length) return;
+    if (!areaNow || !recHosts || ctx?.hostsBusy || chosenHere.length || hireMode) return;
     pickHosts(recHosts);
   }, [areaNow ? "on" : "off", recHosts > 0, countryNow, pool]); // eslint-disable-line react-hooks/exhaustive-deps
   const usersInArea = useMemo(() => (areaNow ? online.users.filter((u) => inPolygon(u, areaNow)).length : null), [online.users, areaNow]);
@@ -321,8 +321,13 @@ export default function BulkMap() {
     const radiusM = distanceM(center, p);
     if (phase === "move") { setCircle({ center, radiusM }); return; }
     centerRef.current = null;
-    setCircle(null);
-    if (radiusM >= 50) { placeArea(circleToPolygon(center, radiusM)); setDrawing(false); }
+    // Let go: the circle stays until Finish (or press again to draw it again).
+    setCircle(radiusM >= 50 ? { center, radiusM } : null);
+  };
+  const finishCircle = () => {
+    if (!circle || circle.radiusM < 50) return;
+    placeArea(circleToPolygon(circle.center, circle.radiusM));
+    setCircle(null); setDrawing(false);
   };
 
   // The area tools live in the Create gig simulation panel (one place for everything).
@@ -338,9 +343,10 @@ export default function BulkMap() {
 
         {drawing && mode === "circle" ? (
           <>
-            <p className="bm-note"><MousePointerClick size={12} style={{ verticalAlign: -2 }} /> Press on the map for the centre and drag out the size, then let go.
+            <p className="bm-note"><MousePointerClick size={12} style={{ verticalAlign: -2 }} /> Press on the map for the centre and drag out the size, then let go and click <b>Finish</b>. To redo it, press and drag again.
               {circle && circle.radiusM > 0 && <> Radius {circle.radiusM >= 1000 ? `${(circle.radiusM / 1000).toFixed(1)} km` : `${Math.round(circle.radiusM)} m`}.</>}</p>
             <div className="bm-row">
+              <button type="button" className="bm-btn primary" disabled={!circle || circle.radiusM < 50} onClick={finishCircle}><Check size={13} /> Finish</button>
               <button type="button" className="bm-btn" onClick={cancel}><X size={13} /> Cancel</button>
             </div>
           </>
@@ -377,11 +383,12 @@ export default function BulkMap() {
               : !inCountry.length ? <span>No host with open gigs in {GEN_COUNTRIES[country]}.</span>
               : ctx.hostsBusy ? <span>Getting the hosts' gigs…</span>
               : <>
-                  <span>{chosenHere.length ? <>Using <b>{chosenHere.length}</b> of {inCountry.length} (recommended {recHosts})</> : <>Recommended: {recHosts} of {inCountry.length}</>}</span>
-                  {chosenHere.length > 0 && <span style={{ display: "block", lineHeight: 1.4 }}>{chosenHere.slice(0, 6).map((h) => h.name || h.email).join(", ")}{chosenHere.length > 6 ? ` +${chosenHere.length - 6} more` : ""}</span>}
+                  <span>{hireMode && !ctx.hirePicked ? <>Recommended: <b>{recHosts}</b> of {inCountry.length}. <b>Click Use {recHosts} recommended</b> (or Use all) to pick the workers for the posts.</>
+                    : chosenHere.length ? <>Using <b>{chosenHere.length}</b> of {inCountry.length} (recommended {recHosts})</> : <>Recommended: {recHosts} of {inCountry.length}</>}</span>
+                  {chosenHere.length > 0 && (!hireMode || ctx.hirePicked) && <span style={{ display: "block", lineHeight: 1.4 }}>{chosenHere.slice(0, 6).map((h) => h.name || h.email).join(", ")}{chosenHere.length > 6 ? ` +${chosenHere.length - 6} more` : ""}</span>}
                   <div className="bm-row" style={{ marginTop: 2 }}>
-                    <button type="button" className="bm-btn" onClick={() => pickHosts(recHosts)}>Use {recHosts} recommended</button>
-                    <button type="button" className="bm-btn" disabled={chosenHere.length === inCountry.length} onClick={() => ctx.hostApi.use(inCountry.map((h) => h.id))}>Use all {inCountry.length}</button>
+                    <button type="button" className={`bm-btn${hireMode && !ctx.hirePicked ? " primary" : ""}`} onClick={() => { pickHosts(recHosts); ctx.setHirePicked(true); }}>Use {recHosts} recommended</button>
+                    <button type="button" className="bm-btn" disabled={!hireMode && chosenHere.length === inCountry.length} onClick={() => { ctx.hostApi.use(inCountry.map((h) => h.id)); ctx.setHirePicked(true); }}>Use all {inCountry.length}</button>
                   </div>
                 </>}
           </div>
