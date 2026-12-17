@@ -10,7 +10,7 @@ import { APIProvider, AdvancedMarker, ColorScheme, InfoWindow, Map, useMap } fro
 import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
-import { HIRE_COLOR, PIN_LOOK, areaCenter, hireLook, hireState, hireSvg, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, polygonKm2, recommendedHirePosts, useMapArea, workerSvg, type CircleDraft, type DrawMode, type HirePin, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
+import { GIG_AREA_COLOR, HIRE_AREA_COLOR, HIRE_COLOR, PIN_LOOK, areaCenter, areaColorOf, hireLook, hireState, hireSvg, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, polygonKm2, recommendedHirePosts, useMapArea, workerSvg, type CircleDraft, type DrawMode, type HirePin, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
 import { distanceM } from "@/lib/genGigs";
 import OsmMap from "./OsmMap";
 import { useOnlineUsers } from "./onlineWorkers";
@@ -26,8 +26,6 @@ const VIEW: Record<GenCountry, { center: LatLng; zoom: number }> = {
   PH: { center: { lat: 12.6, lng: 122.0 }, zoom: 6 },
   US: { center: { lat: 39.5, lng: -98.35 }, zoom: 4 },
 };
-const AREA_COLOR = "#2563eb";
-const SIM_AREA_COLOR = "#0891b2";
 
 /** Brings a picked gig into view, beside the settings panel when it's open. */
 function FocusView({ pin }: { pin: MapPin | null }) {
@@ -56,9 +54,11 @@ function CountryView({ jump }: { jump: { country: GenCountry; n: number } }) {
 /** Drawing (click to add corners) and the finished, editable area. */
 type CirclePhase = "start" | "move" | "end";
 
-function AreaLayer({ drawing, mode, draft, onAddPoint, circle, onCircle }: {
+function AreaLayer({ drawing, mode, draft, onAddPoint, circle, onCircle, color }: {
   drawing: boolean; mode: DrawMode; draft: LatLng[]; onAddPoint: (p: LatLng) => void;
   circle: CircleDraft | null; onCircle: (phase: CirclePhase, p: LatLng) => void;
+  /** Orange for gigs, blue for Post to Hire. */
+  color: string;
 }) {
   const map = useMap();
   const ctx = useMapArea();
@@ -87,10 +87,11 @@ function AreaLayer({ drawing, mode, draft, onAddPoint, circle, onCircle }: {
   // The circle being dragged out.
   useEffect(() => {
     if (!map) return;
-    if (!circleRef.current) circleRef.current = new google.maps.Circle({ strokeColor: AREA_COLOR, strokeWeight: 2, fillColor: AREA_COLOR, fillOpacity: 0.12, clickable: false });
+    if (!circleRef.current) circleRef.current = new google.maps.Circle({ strokeWeight: 2, fillOpacity: 0.12, clickable: false });
+    circleRef.current.setOptions({ strokeColor: color, fillColor: color });
     if (circle) { circleRef.current.setCenter(circle.center); circleRef.current.setRadius(circle.radiusM); }
     circleRef.current.setMap(drawing && circle ? map : null);
-  }, [map, drawing, circle]);
+  }, [map, drawing, circle, color]);
 
   // Clicks add corners while drawing.
   useEffect(() => {
@@ -105,10 +106,11 @@ function AreaLayer({ drawing, mode, draft, onAddPoint, circle, onCircle }: {
   // The outline being drawn.
   useEffect(() => {
     if (!map) return;
-    if (!lineRef.current) lineRef.current = new google.maps.Polyline({ strokeColor: AREA_COLOR, strokeWeight: 2, clickable: false });
+    if (!lineRef.current) lineRef.current = new google.maps.Polyline({ strokeWeight: 2, clickable: false });
+    lineRef.current.setOptions({ strokeColor: color });
     lineRef.current.setPath(draft);
     lineRef.current.setMap(drawing && draft.length ? map : null);
-  }, [map, drawing, draft]);
+  }, [map, drawing, draft, color]);
 
   // The finished area: corners can be dragged, which updates it.
   useEffect(() => {
@@ -118,38 +120,39 @@ function AreaLayer({ drawing, mode, draft, onAddPoint, circle, onCircle }: {
     if (!area) return;
     const poly = new google.maps.Polygon({
       paths: area, editable: false, clickable: false,
-      strokeColor: AREA_COLOR, strokeWeight: 2, fillColor: AREA_COLOR, fillOpacity: 0.12, map,
+      strokeColor: color, strokeWeight: 2, fillColor: color, fillOpacity: 0.12, map,
     });
     polyRef.current = poly;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [map, JSON.stringify(area)]);
+  }, [map, JSON.stringify(area), color]);
 
   useEffect(() => () => { lineRef.current?.setMap(null); polyRef.current?.setMap(null); circleRef.current?.setMap(null); }, []);
   return null;
 }
 
 /** Every simulation's area as a dashed outline, its name on hover (the open one is drawn as the area). */
-function SimAreasLayer({ areas, skip, drawing, onPick }: { areas: SimArea[]; skip: string | null; drawing: boolean; onPick: (id: string) => void }) {
+function SimAreasLayer({ areas, skip, drawing, onPick }: { areas: SimArea[]; skip: (string | null)[]; drawing: boolean; onPick: (a: SimArea) => void }) {
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
   const map = useMap();
   useEffect(() => {
     if (!map) return;
     const dash = { path: "M 0,-1 0,1", strokeOpacity: 1, strokeWeight: 2, scale: 2 };
-    const made = areas.filter((a) => a.id !== skip).flatMap((a) => {
-      const fill = new google.maps.Polygon({ paths: a.area, strokeOpacity: 0, fillColor: SIM_AREA_COLOR, fillOpacity: 0.06, map, clickable: !drawing });
-      const line = new google.maps.Polyline({ path: [...a.area, a.area[0]], strokeOpacity: 0, strokeColor: SIM_AREA_COLOR, icons: [{ icon: dash, offset: "0", repeat: "10px" }], map, clickable: false });
+    const made = areas.filter((a) => !skip.includes(a.id) && a.area.length >= 3).flatMap((a) => {
+      const color = a.kind === "hire" ? HIRE_AREA_COLOR : GIG_AREA_COLOR;
+      const fill = new google.maps.Polygon({ paths: a.area, strokeOpacity: 0, fillColor: color, fillOpacity: 0.06, map, clickable: !drawing });
+      const line = new google.maps.Polyline({ path: [...a.area, a.area[0]], strokeOpacity: 0, strokeColor: color, icons: [{ icon: dash, offset: "0", repeat: "10px" }], map, clickable: false });
       // The name as text (never as HTML: names are typed by admins).
       const label = document.createElement("div");
       label.textContent = a.name;
       const tip = new google.maps.InfoWindow({ content: label, disableAutoPan: true, headerDisabled: true });
       fill.addListener("mouseover", () => { tip.setPosition(areaCenter(a.area)); tip.open({ map }); });
       fill.addListener("mouseout", () => tip.close());
-      fill.addListener("click", () => { tip.close(); pickRef.current(a.id); });
+      fill.addListener("click", () => { tip.close(); pickRef.current(a); });
       return [fill, line, tip] as const;
     });
     return () => made.forEach((o) => (o instanceof google.maps.InfoWindow ? o.close() : o.setMap(null)));
-  }, [map, areas, skip, drawing]);
+  }, [map, areas, skip.join(), drawing]);
   return null;
 }
 
@@ -241,6 +244,10 @@ export default function BulkMap() {
   const countryNow = ctx?.country ?? "PH";
   const inCountry = useMemo(() => (pool ?? []).filter((h) => h.country === countryNow), [pool, countryNow]);
   const hireMode = ctx?.panelMode === "hire";
+  // Saved areas: gig simulations (orange) and Post to Hire cards (blue); a click opens its card.
+  const savedAreas = useMemo(() => [...(ctx?.simAreas ?? []).map((a) => ({ ...a, kind: "gig" as const })), ...(ctx?.hireAreas ?? [])], [ctx?.simAreas, ctx?.hireAreas]);
+  const pickArea = (a: SimArea) => (a.kind === "hire" ? ctx?.pickHire(a.id) : ctx?.pickSim(a.id));
+  const areaColor = areaColorOf(ctx);
   const hirePins = useMemo(() => hirePinsOf(ctx?.hireCardPins ?? [], ctx?.hirePins ?? []), [ctx?.hireCardPins, ctx?.hirePins]);
   // Post to Hire: 3 live posts per account, so the accounts needed for the recommended posts.
   const recHosts = areaNow && inCountry.length
@@ -369,7 +376,7 @@ export default function BulkMap() {
             <p className="bm-note">
               {area
                 ? hireMode ? <>Post to Hire posts go only inside the blue area (~{polygonKm2(area) < 10 ? polygonKm2(area).toFixed(1) : Math.round(polygonKm2(area)).toLocaleString()} km²), where people are. Recommended: <b>~{recommendedHirePosts(polygonKm2(area)).toLocaleString()} workers</b>. To change it, make a new circle or drawing.</>
-                : <>Generated gigs go only inside the blue area (~{polygonKm2(area) < 10 ? polygonKm2(area).toFixed(1) : Math.round(polygonKm2(area)).toLocaleString()} km²). Recommended: <b>~{recommendedGigs(polygonKm2(area)).toLocaleString()} gigs</b>. To change it, make a new circle or drawing. Dashed outlines are your saved simulations.</>
+                : <>Generated gigs go only inside the blue area (~{polygonKm2(area) < 10 ? polygonKm2(area).toFixed(1) : Math.round(polygonKm2(area)).toLocaleString()} km²). Recommended: <b>~{recommendedGigs(polygonKm2(area)).toLocaleString()} gigs</b>. To change it, make a new circle or drawing. Dashed outlines: orange = gig simulations, blue = Post to Hire.</>
                 : hireMode ? <><b>Circle</b>: press and drag on the map. <b>Draw</b>: click the corners. The Post to Hire posts then go only inside it.</>
                 : <><b>Circle</b>: press and drag on the map. <b>Draw</b>: click the corners. Gigs then go only inside it. Without one, the province / state in the Generate panel is used.</>}
             </p>
@@ -472,8 +479,8 @@ export default function BulkMap() {
           >
             <CountryView jump={jump} />
             <FocusView pin={pins.find((p) => p.id === ctx.focus) ?? null} />
-            <SimAreasLayer areas={ctx.simAreas} skip={ctx.activeSimId} drawing={drawing} onPick={ctx.pickSim} />
-            <AreaLayer drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} />
+            <SimAreasLayer areas={savedAreas} skip={[ctx.activeSimId, ctx.hireCardOpen]} drawing={drawing} onPick={pickArea} />
+            <AreaLayer drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} color={areaColor} />
             {online.users.map((u) => (
               <AdvancedMarker key={`u_${u.id}`} position={{ lat: u.lat, lng: u.lng }} anchorLeft="-50%" anchorTop="-50%" zIndex={hoverUser === u.id ? 20 : 0} onClick={() => { setPickedUser(u.id); setHoverUser(null); }}>
                 <div className="bm-pinwrap" onMouseEnter={() => setHoverUser(u.id)} onMouseLeave={() => setHoverUser(null)}>
@@ -511,7 +518,7 @@ export default function BulkMap() {
         </APIProvider>
       ) : (
         // No Google key (local testing): OpenStreetMap instead, same tools.
-        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={shownPins} moving={ctx.moving} onMoved={(p) => ctx.moving && ctx.setMoving({ ...ctx.moving, ...p })} moveColor={MOVE_COLOR} simAreas={ctx.simAreas} skipArea={ctx.activeSimId} onPickSim={ctx.pickSim} users={online.users} userColor={USER_COLOR} hirePins={hirePins} onPickHire={(id) => ctx?.setOpenHirePost(id)} focus={ctx.focus} onPick={(id) => { const p = pins.find((x) => x.id === id); if (p) pickPin(p); }} />
+        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={shownPins} moving={ctx.moving} onMoved={(p) => ctx.moving && ctx.setMoving({ ...ctx.moving, ...p })} moveColor={MOVE_COLOR} simAreas={savedAreas} skipAreas={[ctx.activeSimId, ctx.hireCardOpen]} onPickArea={pickArea} areaColor={areaColor} users={online.users} userColor={USER_COLOR} hirePins={hirePins} onPickHire={(id) => ctx?.setOpenHirePost(id)} focus={ctx.focus} onPick={(id) => { const p = pins.find((x) => x.id === id); if (p) pickPin(p); }} />
       )}
 
       {slot ? createPortal(tools, slot) : tools}

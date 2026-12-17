@@ -222,6 +222,9 @@ export default function SimCards() {
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [ctx?.pickedSim?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A Post to Hire area clicked on the map: the sidebar opens (HireCards opens the card).
+  useEffect(() => { if (ctx?.pickedHire) setSideOpen(true); }, [ctx?.pickedHire?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // A gig edited in the gig panel: its simulation's pins get the new text.
   useEffect(() => {
     const e = ctx?.editedGig;

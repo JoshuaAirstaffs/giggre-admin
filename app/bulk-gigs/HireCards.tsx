@@ -2,8 +2,8 @@
 
 // Post to Hire cards, in the left sidebar under the gig simulations: one card
 // per Create Post to Hire batch (no simulation: posts end by themselves after
-// 14 days, as in the app). Opening a card shows its posts on the map (teal
-// megaphone badges); hovering a badge shows the post, clicking it opens the
+// 14 days, as in the app). Every card's posts (teal megaphone badges) and area
+// (blue dashed outline) are always on the map; opening a card makes its area the map's area; hovering a badge shows the post, clicking it opens the
 // post panel (HireDrawer) to edit or delete it. The cards live in
 // gig_simulations_config/hire/batches (api/admin/bulk-gigs/hire-posts).
 
@@ -17,7 +17,7 @@ import { auth } from "@/lib/firebase";
 import { readApiJson } from "@/lib/apiResponse";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
 import type { HireBatch, HirePostView } from "@/app/api/admin/bulk-gigs/hire-posts/route";
-import { HIRE_COLOR, useMapArea, type HirePin } from "./mapArea";
+import { HIRE_AREA_COLOR, HIRE_COLOR, useMapArea, type HirePin } from "./mapArea";
 import { Flag } from "./flags";
 
 export async function hireApi<T>(body: object): Promise<T> {
@@ -57,21 +57,34 @@ export default function HireCards() {
   // Again whenever posts are made, edited or deleted on the page.
   useEffect(() => { load(); }, [ctx?.hireChanged]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The open card's posts on the map (kept up to date as the cards reload).
-  const opened = batches?.find((b) => b.id === openId) ?? null;
+  // Every card's posts and area are always on the map (blue dashed outlines),
+  // whether its card is open or not.
   useEffect(() => {
-    ctx?.setHireCardPins(opened ? opened.posts.filter((p) => p.exists && p.lat != null).map((p) => hirePinOf(p)) : []);
-  }, [opened]); // eslint-disable-line react-hooks/exhaustive-deps
+    ctx?.setHireCardPins((batches ?? []).flatMap((b) => b.posts.filter((p) => p.exists && p.lat != null).map((p) => hirePinOf(p))));
+    ctx?.setHireAreas((batches ?? []).filter((b) => b.area.length >= 3).map((b) => ({ id: b.id, name: b.name, area: b.area, kind: "hire" as const })));
+  }, [batches]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The open card's area is the map's area (drawn solid, not dashed).
+  useEffect(() => { ctx?.setHireCardOpen(openId); }, [openId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A gig simulation opened: this card closes (the area is the simulation's now).
+  useEffect(() => { if (ctx?.activeSimId) setOpenId(null); }, [ctx?.activeSimId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Its area clicked on the map: open the card.
+  useEffect(() => {
+    const b = batches?.find((x) => x.id === ctx?.pickedHire?.id);
+    if (!b) return;
+    if (openId !== b.id) open(b);
+    setTimeout(() => document.getElementById(`hc-${b.id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 300);
+  }, [ctx?.pickedHire?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!ctx) return null;
 
-  const open = (b: HireBatch) => {
+  function open(b: HireBatch) {
+    if (!ctx) return;
     if (openId === b.id) { setOpenId(null); ctx.setArea(null); return; }
     setOpenId(b.id);
     ctx.setActiveSimId(null);
     ctx.setCountry(b.country as GenCountry);
     if (b.area.length >= 3) ctx.setArea(b.area);
-  };
+  }
 
   const del = async (b: HireBatch) => {
     setConfirmDel(null);
@@ -114,7 +127,7 @@ export default function HireCards() {
           const ends = alive.filter((p) => p.live && p.expiresAt).map((p) => p.expiresAt!);
           const isOpen = openId === b.id;
           return (
-            <div key={b.id} className={`sc-item${isOpen ? " on" : ""}`} style={isOpen ? { borderColor: HIRE_COLOR } : undefined}>
+            <div key={b.id} id={`hc-${b.id}`} className={`sc-item${isOpen ? " on" : ""}`} style={isOpen ? { borderColor: HIRE_AREA_COLOR } : undefined}>
               <div className="sc-line" onClick={() => open(b)} title={isOpen ? "Close it" : "Show its posts on the map"}>
                 <span className="sc-dot" style={{ background: live ? HIRE_COLOR : "#94a3b8" }} title={live ? "Live" : "Nothing live"} />
                 <Flag country={b.country as GenCountry} />

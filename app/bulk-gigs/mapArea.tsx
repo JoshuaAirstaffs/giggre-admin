@@ -167,6 +167,15 @@ interface MapAreaValue {
   /** Post to Hire: the workers (accounts) were picked by hand for the drawn area (required before Generate). */
   hirePicked: boolean;
   setHirePicked: (b: boolean) => void;
+  /** Every Post to Hire card's area (blue dashed outlines). */
+  hireAreas: SimArea[];
+  setHireAreas: (a: SimArea[]) => void;
+  /** The Post to Hire card opened in the sidebar (its area is the area), or null. */
+  hireCardOpen: string | null;
+  setHireCardOpen: (id: string | null) => void;
+  /** A Post to Hire area clicked on the map: the sidebar opens its card. */
+  pickedHire: { id: string; n: number } | null;
+  pickHire: (id: string) => void;
   /** What the settings panel shows: gig tools, or only Create Post to Hire. */
   panelMode: "gigs" | "hire";
   setPanelMode: (m: "gigs" | "hire") => void;
@@ -174,7 +183,11 @@ interface MapAreaValue {
 
 
 /** A simulation's area on the map. */
-export interface SimArea { id: string; name: string; area: LatLng[] }
+export interface SimArea { id: string; name: string; area: LatLng[]; kind?: "gig" | "hire" }
+
+/** Area colours: gig simulations orange, Post to Hire blue (drawing, the area and saved outlines). */
+export const GIG_AREA_COLOR = "#f97316";
+export const HIRE_AREA_COLOR = "#2563eb";
 
 const Ctx = createContext<MapAreaValue | null>(null);
 
@@ -197,6 +210,10 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const hireChange = () => setHireChanged((n) => n + 1);
   const [panelMode, setPanelMode] = useState<"gigs" | "hire">("gigs");
   const [hirePicked, setHirePicked] = useState(false);
+  const [hireAreas, setHireAreas] = useState<SimArea[]>([]);
+  const [hireCardOpen, setHireCardOpen] = useState<string | null>(null);
+  const [pickedHire, setPickedHire] = useState<{ id: string; n: number } | null>(null);
+  const pickHire = (id: string) => setPickedHire((p) => ({ id, n: (p?.n ?? 0) + 1 }));
   const openHire = () => { setPanelMode("hire"); setHirePicked(false); setHireOpen((n) => n + 1); };
   const gigEdited = (id: string) => setEditedGig((e) => ({ id, n: (e?.n ?? 0) + 1 }));
   const [hostPool, setHostPool] = useState<PoolHost[] | null>(null);
@@ -213,8 +230,16 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const postedRef = useRef<PostedFn>(() => {});
   const posted$ = useRef({ emit: ((ids, places) => postedRef.current(ids, places)) as PostedFn, on: (fn: PostedFn) => { postedRef.current = fn; } }).current;
   const hostApi = useRef({ use: (ids: string[]) => useHostsRef.current(ids), set: (fn: (ids: string[]) => void) => { useHostsRef.current = fn; } }).current;
-  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus, openGig, setOpenGig, editedGig, gigEdited, moving, setMoving, hirePins, setHirePins, hireOpen, openHire, panelMode, setPanelMode, hirePicked, setHirePicked, hireCardPins, setHireCardPins, openHirePost, setOpenHirePost, hireChanged, hireChange,
+  return <Ctx.Provider value={{ country, setCountry, area, setArea, pins, setPins, posted, addPosted, clearPosted, focus, setFocus, openGig, setOpenGig, editedGig, gigEdited, moving, setMoving, hirePins, setHirePins, hireOpen, openHire, panelMode, setPanelMode, hirePicked, setHirePicked, hireAreas, setHireAreas, hireCardOpen, setHireCardOpen, pickedHire, pickHire, hireCardPins, setHireCardPins, openHirePost, setOpenHirePost, hireChanged, hireChange,
     hostPool, setHostPool, chosenHosts, setChosenHosts, hostsBusy, setHostsBusy, hostApi, activeSimId, setActiveSimId, simPins, setSimPins, simAreas, setSimAreas, pickedSim, pickSim, posted$ }}>{children}</Ctx.Provider>;
+}
+
+/** The colour of the area being drawn / used: a gig simulation's is orange, a Post to Hire's blue. */
+export function areaColorOf(v: MapAreaValue | null): string {
+  if (!v) return GIG_AREA_COLOR;
+  if (v.activeSimId) return GIG_AREA_COLOR;
+  if (v.hireCardOpen || v.panelMode === "hire") return HIRE_AREA_COLOR;
+  return GIG_AREA_COLOR;
 }
 
 /** Null outside the map page, so the panels still work on their own. */

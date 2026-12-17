@@ -6,11 +6,9 @@
 // finished area to adjust it, generated gigs as pins.
 
 import { useEffect, useRef, useState } from "react";
-import { hireLook, hireState, PIN_LOOK, hireSvg, type HirePin, type SimArea, panelCover, pinSvg, pinText, workerSvg, type MapPin, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
+import { GIG_AREA_COLOR, HIRE_AREA_COLOR, hireLook, hireState, PIN_LOOK, hireSvg, type HirePin, type SimArea, panelCover, pinSvg, pinText, workerSvg, type MapPin, type CircleDraft, type DrawMode, type LatLng } from "./mapArea";
 import { loadLeaflet } from "./osmFallback";
 
-const AREA_COLOR = "#2563eb";
-const SIM_AREA_COLOR = "#0891b2";
 
 /** Tooltip text as text, never HTML (names, titles and addresses come from users); line breaks kept. */
 const textEl = (t: string) => Object.assign(document.createElement("div"), { textContent: t, style: "white-space: pre-line" });
@@ -28,11 +26,13 @@ interface Props {
   area: LatLng[] | null;
   setArea: (a: LatLng[] | null) => void;
   pins: MapPin[];
-  /** Saved simulations' areas (dashed); `skipArea` is the open one, drawn as `area`. */
+  /** Saved areas (dashed): gig simulations orange, Post to Hire blue; `skipAreas` are the open ones, drawn as `area`. */
   simAreas: SimArea[];
-  skipArea: string | null;
+  skipAreas: (string | null)[];
+  /** The colour of the area being drawn / used. */
+  areaColor: string;
   /** A simulation's area clicked. */
-  onPickSim: (id: string) => void;
+  onPickArea: (a: SimArea) => void;
   users: { id: string; name: string; email: string; lat: number; lng: number }[];
   /** Post to Hire posts (generated or posted). */
   hirePins?: HirePin[];
@@ -47,7 +47,7 @@ interface Props {
   moveColor: string;
 }
 
-export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, simAreas, skipArea, onPickSim, users, userColor, hirePins, onPickHire, focus, onPick, moving, onMoved, moveColor }: Props) {
+export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, simAreas, skipAreas, onPickArea, areaColor, users, userColor, hirePins, onPickHire, focus, onPick, moving, onMoved, moveColor }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [L, setL] = useState<any>(null);
   const [error, setError] = useState("");
@@ -56,8 +56,8 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
   const movedRef = useRef(onMoved);
   movedRef.current = onMoved;
   const markers = useRef<Map<string, any>>(new Map());
-  const pickSimRef = useRef(onPickSim);
-  pickSimRef.current = onPickSim;
+  const pickSimRef = useRef(onPickArea);
+  pickSimRef.current = onPickArea;
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
   const circleRef = useRef(onCircle);
@@ -116,9 +116,9 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     if (!map || !L) return;
     layers.current.circle?.remove();
     layers.current.circle = drawing && circle && circle.radiusM > 0
-      ? L.circle([circle.center.lat, circle.center.lng], { radius: circle.radiusM, color: AREA_COLOR, weight: 2, fillOpacity: 0.12, interactive: false }).addTo(map)
+      ? L.circle([circle.center.lat, circle.center.lng], { radius: circle.radiusM, color: areaColor, weight: 2, fillOpacity: 0.12, interactive: false }).addTo(map)
       : undefined;
-  }, [L, drawing, circle]);
+  }, [L, drawing, circle, areaColor]);
 
   // The outline being drawn.
   useEffect(() => {
@@ -127,11 +127,11 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     layers.current.draft?.remove();
     layers.current.draft = drawing && draft.length
       ? L.layerGroup([
-          L.polyline(draft.map((p) => [p.lat, p.lng]), { color: AREA_COLOR, weight: 2 }),
-          ...draft.map((p) => L.circleMarker([p.lat, p.lng], { radius: 4, color: AREA_COLOR, fillOpacity: 1 })),
+          L.polyline(draft.map((p) => [p.lat, p.lng]), { color: areaColor, weight: 2 }),
+          ...draft.map((p) => L.circleMarker([p.lat, p.lng], { radius: 4, color: areaColor, fillOpacity: 1 })),
         ]).addTo(map)
       : undefined;
-  }, [L, drawing, draft]);
+  }, [L, drawing, draft, areaColor]);
 
   // The finished area: just its outline (no corner dots).
   useEffect(() => {
@@ -139,9 +139,9 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     if (!map || !L) return;
     layers.current.area?.remove();
     layers.current.area = area
-      ? L.polygon(area.map((p) => [p.lat, p.lng]), { color: AREA_COLOR, weight: 2, fillOpacity: 0.12, interactive: false }).addTo(map)
+      ? L.polygon(area.map((p) => [p.lat, p.lng]), { color: areaColor, weight: 2, fillOpacity: 0.12, interactive: false }).addTo(map)
       : undefined;
-  }, [L, JSON.stringify(area)]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [L, JSON.stringify(area), areaColor]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Saved simulations' areas: dashed outlines, the name on hover. While
   // drawing they let clicks through, so a new area can go over them.
@@ -149,11 +149,11 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     const map = mapRef.current;
     if (!map || !L) return;
     layers.current.sims?.remove();
-    layers.current.sims = L.layerGroup(simAreas.filter((a) => a.id !== skipArea).map((a) => {
-      const poly = L.polygon(a.area.map((p) => [p.lat, p.lng]), { color: SIM_AREA_COLOR, weight: 2, dashArray: "6 6", fillOpacity: 0.06, interactive: !drawing });
-      return drawing ? poly : poly.bindTooltip(textEl(a.name), { sticky: true, direction: "top" }).on("click", () => pickSimRef.current(a.id));
+    layers.current.sims = L.layerGroup(simAreas.filter((a) => !skipAreas.includes(a.id) && a.area.length >= 3).map((a) => {
+      const poly = L.polygon(a.area.map((p) => [p.lat, p.lng]), { color: a.kind === "hire" ? HIRE_AREA_COLOR : GIG_AREA_COLOR, weight: 2, dashArray: "6 6", fillOpacity: 0.06, interactive: !drawing });
+      return drawing ? poly : poly.bindTooltip(textEl(a.name), { sticky: true, direction: "top" }).on("click", () => pickSimRef.current(a));
     })).addTo(map);
-  }, [L, simAreas, skipArea, drawing]);
+  }, [L, simAreas, skipAreas.join(), drawing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Online users (under the gig pins).
   useEffect(() => {
