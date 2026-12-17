@@ -96,6 +96,8 @@ export interface HirePostView {
   updatedAt: number | null;
   expiresAt: number | null;
   views: number;
+  /** Cards only: where the post was put in the area (the post keeps ~1 km). */
+  spot?: { lat: number; lng: number };
 }
 
 export interface HireBatch {
@@ -268,7 +270,11 @@ export async function POST(req: NextRequest) {
         return {
           id: c.id, name: String(d.name ?? "Post to Hire"), country: String(d.country ?? "PH"), area: Array.isArray(d.area) ? d.area : [],
           createdAt: ms(d.createdAt), createdBy: String(d.createdBy ?? ""),
-          posts: ((d.postIds as string[] | undefined) ?? []).filter((x) => POST_ID_RE.test(x)).map((x) => viewOf(x, docs.get(x))),
+          posts: ((d.postIds as string[] | undefined) ?? []).filter((x) => POST_ID_RE.test(x)).map((x) => {
+            const v = viewOf(x, docs.get(x));
+            const s = d.spots?.[x];
+            return Number.isFinite(s?.lat) && Number.isFinite(s?.lng) ? { ...v, spot: { lat: s.lat, lng: s.lng } } : v;
+          }),
         };
       });
       return NextResponse.json({ batches });
@@ -279,8 +285,15 @@ export async function POST(req: NextRequest) {
       const postIds: string[] = (Array.isArray(b.postIds) ? b.postIds : []).filter((x: unknown) => typeof x === "string" && POST_ID_RE.test(x)).slice(0, 1000);
       const area = (Array.isArray(b.area) ? b.area : []).filter((p: any) => Number.isFinite(p?.lat) && Number.isFinite(p?.lng)).slice(0, 200).map((p: any) => ({ lat: p.lat, lng: p.lng }));
       if (!postIds.length) return NextResponse.json({ error: "No posts" }, { status: 400 });
+      // The exact spot of each post in the area, for our map only (admin-only doc;
+      // the post keeps the app's ~1 km location).
+      const spots: Record<string, { lat: number; lng: number }> = {};
+      for (const id of postIds) {
+        const s = b.spots?.[id];
+        if (Number.isFinite(s?.lat) && Number.isFinite(s?.lng) && Math.abs(s.lat) <= 90 && Math.abs(s.lng) <= 180) spots[id] = { lat: s.lat, lng: s.lng };
+      }
       const ref = await adminDb.collection(BATCHES).add({
-        name: String(b.name ?? "Post to Hire").slice(0, 80), country: b.country === "US" ? "US" : "PH", area, postIds,
+        name: String(b.name ?? "Post to Hire").slice(0, 80), country: b.country === "US" ? "US" : "PH", area, postIds, spots,
         createdAt: FieldValue.serverTimestamp(), createdBy: who.uid,
       });
       return NextResponse.json({ id: ref.id });
