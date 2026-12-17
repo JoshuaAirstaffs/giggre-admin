@@ -121,7 +121,7 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
     return w ? Math.max(0, Math.min(HIRE.maxLive - w.live, HIRE.slots - w.used)) : 0;
   };
   const capacity = info ? accounts.reduce((n, a) => n + roomOf(a.id), 0) : null;
-  const appRoom = info ? Math.max(0, HIRE.appReads - info.liveInApp) : null;
+  const appRoom = info ? Math.max(0, HIRE.appReads - info.activeInApp) : null;
   const recommended = drawn && capacity != null
     ? Math.max(0, Math.min(capacity, recommendedHirePosts(polygonKm2(drawn))))
     : null;
@@ -345,7 +345,7 @@ export default function GenerateHirePosts({ found, skills }: { found: HostGigsRe
           )}
           {appRoom != null && count != null && count > appRoom && (
             <div className="wb-warn" style={{ marginTop: 8 }}><AlertTriangle size={12} style={{ flexShrink: 0, marginTop: 2 }} />
-              The app has {plural(info!.liveInApp, "live post")} now and its Workers for Hire list reads only the first {HIRE.appReads} (in no set order).
+              The app has {plural(info!.activeInApp, "active post")} now{info!.expiredInApp ? <> ({info!.expiredInApp} of them expired but not deleted yet)</> : null} and its Workers for Hire list reads only the first {HIRE.appReads} (in no set order).
               More than {appRoom} new posts means some posts, maybe real workers&apos;, won&apos;t show to hosts.</div>
           )}
           {capacity === 0 && <p className="wb-note" style={{ marginTop: 6 }}>Every chosen account already has {HIRE.maxLive} live posts. Use more accounts above.</p>}

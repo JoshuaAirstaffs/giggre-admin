@@ -7,7 +7,10 @@
 // "System (Simulation)" (system.ts).
 //
 //   GET or POST, Authorization: Bearer <24/7 runner key>
-//     → { ran: [{ id, name, change }], waiting, errors }
+//     → { ran: [{ id, name, change }], waiting, errors, hireCleanup? }
+//
+// Once a day it also deletes the expired Post to Hire posts made from the map
+// (hire-posts/cleanup.ts); hireCleanup says how many, on the call that did it.
 //
 // The runner key is made on the Bulk Open Gigs page (system.ts); SIM_TICK_SECRET
 // or CRON_SECRET also work if set. In local development it answers without one.
@@ -21,6 +24,7 @@ import { POST as placesPost } from "@/app/api/admin/bulk-gigs/places/route";
 import { POST as simsPost } from "@/app/api/admin/bulk-gigs/simulations/route";
 import { isRunnerKey, markRunnerUsed, systemSecret } from "../system";
 import { isDue, nextStepAt } from "@/app/bulk-gigs/simTiming";
+import { cleanExpiredHirePosts } from "../../hire-posts/cleanup";
 
 export const maxDuration = 60;
 /**
@@ -80,8 +84,14 @@ async function run(req: NextRequest) {
       errors.push({ id: s.id, name: s.name, error: String(e?.message ?? e) });
     }
   }
+  // Daily, and only with time left (a failure here never stops the simulations).
+  let hireCleanup: Awaited<ReturnType<typeof cleanExpiredHirePosts>> = null;
+  if (Date.now() - started < BUDGET_MS) {
+    try { hireCleanup = await cleanExpiredHirePosts(); }
+    catch (e: any) { errors.push({ id: "hire-cleanup", name: "Post to Hire cleanup", error: String(e?.message ?? e) }); }
+  }
   if (token) await markRunnerUsed(ran.length).catch(() => {});
-  return NextResponse.json({ ran, waiting: due.length - i, errors });
+  return NextResponse.json({ ran, waiting: due.length - i, errors, ...(hireCleanup ? { hireCleanup } : {}) });
 }
 
 export const GET = run;

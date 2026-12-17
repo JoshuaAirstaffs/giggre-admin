@@ -3,7 +3,8 @@
 // hosts see under Workers for Hire.
 //
 //   { action: "info",   workerIds }  → each account's posts (slots used, live),
-//                                      live posts in the whole app, names in use
+//                                      active posts in the whole app (expired
+//                                      included), names in use
 //   { action: "create", post }       → one post, checked like the app does
 //   { action: "delete", ids }        → deletes posts (and their views), and takes
 //                                      them off their cards
@@ -15,7 +16,8 @@
 //   { action: "batchDelete", id }    → a card and its posts
 //
 // Cards are kept in gig_simulations_config/hire/batches (admin only; the app
-// never reads them), so the posts carry only the app's own fields.
+// never reads them), so the posts carry only the app's own fields. Our expired
+// posts are deleted once a day by the simulations tick (cleanup.ts).
 //
 // The admin SDK skips firestore.rules, so this route keeps the same rules
 // (giggre_app firestore.rules → hire_posts, hire_post.dart):
@@ -34,11 +36,12 @@ import { FieldValue, GeoPoint, Timestamp } from "firebase-admin/firestore";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { hasBlockedTerm } from "@/lib/bulkGigs.server";
 import { HIRE, hireContactIn, hireSlotIds } from "@/app/bulk-gigs/hireRules";
+import { HIRE_BATCHES, HIRE_COL, deletePost, offCards } from "./cleanup";
 
 export const maxDuration = 60;
 
-const COL = "hire_posts";
-const BATCHES = "gig_simulations_config/hire/batches";
+const COL = HIRE_COL;
+const BATCHES = HIRE_BATCHES;
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const POST_ID_RE = /^[A-Za-z0-9_-]{1,128}_(10|[1-9])$/;
 const MAX_WORKERS = 300;
@@ -64,8 +67,14 @@ function isLive(d: FirebaseFirestore.DocumentData, now = Date.now()): boolean {
 
 export interface HireInfo {
   workers: { id: string; used: number; live: number }[];
-  /** Live posts in the whole app (the app's host list reads the first 100 active ones). */
-  liveInApp: number;
+  /**
+   * Posts with status "active" in the whole app, expired ones included: the app's
+   * Workers for Hire list reads the first 100 of these (in no set order) and only
+   * then drops the expired ones.
+   */
+  activeInApp: number;
+  /** How many of those have expired (still read by the app until deleted). */
+  expiredInApp: number;
   /** Names on live posts, so new ones don't repeat them. */
   names: string[];
 }
@@ -112,23 +121,6 @@ function viewOf(id: string, d: FirebaseFirestore.DocumentData | undefined): Hire
   };
 }
 
-/** Takes deleted posts off every card that lists them. */
-async function offCards(ids: string[]) {
-  for (const id of ids) {
-    const cards = await adminDb.collection(BATCHES).where("postIds", "array-contains", id).get();
-    await Promise.all(cards.docs.map((c) => c.ref.update({ postIds: FieldValue.arrayRemove(id) })));
-  }
-}
-
-async function deletePost(id: string) {
-  const ref = adminDb.doc(`${COL}/${id}`);
-  const views = await ref.collection("views").limit(450).get();
-  const batch = adminDb.batch();
-  views.docs.forEach((d) => batch.delete(d.ref));
-  batch.delete(ref);
-  await batch.commit();
-}
-
 export interface HirePostIn {
   workerId: string;
   name: string;
@@ -169,7 +161,10 @@ export async function POST(req: NextRequest) {
       }));
       const active = await adminDb.collection(COL).where("status", "==", "active").select("name", "expiresAt", "status").get();
       const live = active.docs.filter((d) => isLive(d.data(), now));
-      const out: HireInfo = { workers, liveInApp: live.length, names: live.map((d) => String(d.data().name ?? "")).filter(Boolean) };
+      const out: HireInfo = {
+        workers, activeInApp: active.size, expiredInApp: active.size - live.length,
+        names: live.map((d) => String(d.data().name ?? "")).filter(Boolean),
+      };
       return NextResponse.json(out);
     }
 

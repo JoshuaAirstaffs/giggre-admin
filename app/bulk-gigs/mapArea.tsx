@@ -199,13 +199,16 @@ export function MapAreaProvider({ children }: { children: ReactNode }) {
   const addPosted = (p: MapPin) => setPosted((m) => new Map(m).set(p.id, p));
   const clearPosted = () => setPosted(new Map());
   const [focus, setFocus] = useState<string | null>(null);
-  const [openGig, setOpenGig] = useState<string | null>(null);
+  const [openGig, setOpenGigRaw] = useState<string | null>(null);
   const [editedGig, setEditedGig] = useState<{ id: string; n: number } | null>(null);
   const [moving, setMoving] = useState<{ id: string; lat: number; lng: number } | null>(null);
   const [hirePins, setHirePins] = useState<HirePin[]>([]);
   const [hireOpen, setHireOpen] = useState(0);
   const [hireCardPins, setHireCardPins] = useState<HirePin[]>([]);
-  const [openHirePost, setOpenHirePost] = useState<string | null>(null);
+  const [openHirePost, setOpenHirePostRaw] = useState<string | null>(null);
+  // One right panel at a time: opening a gig closes the Post to Hire panel and back.
+  const setOpenGig = (id: string | null) => { if (id) setOpenHirePostRaw(null); setOpenGigRaw(id); };
+  const setOpenHirePost = (id: string | null) => { if (id) { setOpenGigRaw(null); setMoving(null); } setOpenHirePostRaw(id); };
   const [hireChanged, setHireChanged] = useState(0);
   const hireChange = () => setHireChanged((n) => n + 1);
   const [panelMode, setPanelMode] = useState<"gigs" | "hire">("gigs");
