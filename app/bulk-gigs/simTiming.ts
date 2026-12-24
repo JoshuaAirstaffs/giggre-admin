@@ -16,26 +16,39 @@ export const stepMsOf = (s: StepSettings) => Math.max(1, Math.min(s.stepMin, s.e
 export const EARLY_MS = 5_000;
 
 /**
- * Night pause: a US simulation changes nothing from 10 pm to 6 am US Central
- * time (America/Chicago, same zone as its gig times; daylight saving
- * included). No gigs go, come or expire then; it carries on at 6 am.
+ * Night pause, a setting of US simulations (on by default for US, 10 pm to
+ * 6 am): no gigs go, come or expire from nightStart to nightEnd o'clock US
+ * Central time (America/Chicago, same zone as its gig times; daylight saving
+ * included). It carries on by itself every morning.
  */
 export const NIGHT_START_H = 22;
 export const NIGHT_END_H = 6;
 const NIGHT_ZONE = "America/Chicago";
+type NightSettings = { nightPause?: boolean; nightStart?: number; nightEnd?: number };
+
+/** The night pause as set (unset = on, 22 → 6), or null when off / not US. */
+export const nightOf = (sim: { country?: string; settings?: NightSettings }) => {
+  if (sim.country !== "US" || sim.settings?.nightPause === false) return null;
+  const start = sim.settings?.nightStart ?? NIGHT_START_H, end = sim.settings?.nightEnd ?? NIGHT_END_H;
+  return start === end ? null : { start, end };
+};
+
+/** "10 pm", "6 am". */
+export const hourLabel = (h: number) => `${h % 12 || 12} ${h < 12 ? "am" : "pm"}`;
 
 const hourIn = (zone: string, ms: number) =>
   Number(new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", hour: "2-digit" }).format(new Date(ms))) % 24;
 
 /** Whether this simulation is in its night pause right now. */
-export const isNight = (sim: { country?: string }, now = Date.now()) => {
-  if (sim.country !== "US") return false;
+export const isNight = (sim: { country?: string; settings?: NightSettings }, now = Date.now()) => {
+  const n = nightOf(sim);
+  if (!n) return false;
   const h = hourIn(NIGHT_ZONE, now);
-  return h >= NIGHT_START_H || h < NIGHT_END_H;
+  return n.start < n.end ? h >= n.start && h < n.end : h >= n.start || h < n.end;
 };
 
 /** Whether a running simulation's next step is due (never in its night pause). */
-export const isDue = (sim: { running: boolean; lastTickAt: number | null; settings: StepSettings; country?: string }, now = Date.now()) =>
+export const isDue = (sim: { running: boolean; lastTickAt: number | null; settings: StepSettings & NightSettings; country?: string }, now = Date.now()) =>
   sim.running && !isNight(sim, now) && (!sim.lastTickAt || now - sim.lastTickAt >= stepMsOf(sim.settings) - EARLY_MS);
 
 /** When the next step is due (ms), for sorting and the card. */

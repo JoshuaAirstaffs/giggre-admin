@@ -282,7 +282,7 @@ function newCycle(sim: Simulation, count: number, startedAt: number): SimCycle {
 export async function tick(sim: Simulation, opts: { force?: boolean } = {}): Promise<string | null> {
   // Take the simulation for this step first (unless the admin pressed Step):
   // if the page and the server runner both see it due, only one makes it.
-  // US night pause (10 pm–6 am Central): nothing changes, not even with Step.
+  // US night pause (a setting; default 10 pm–6 am Central): nothing changes, not even with Step.
   if (isNight(sim)) return null;
   if (!opts.force && !(await simApi.claim(sim.id))) return null;
   // Dated gigs whose time is over and nobody took expire first, as real ones do.
@@ -304,7 +304,7 @@ export async function tick(sim: Simulation, opts: { force?: boolean } = {}): Pro
   // Steps left in this interval, and steps missed since the last one (a late scheduler).
   const stepsLeft = Math.max(1, Math.floor((cyc.startedAt + cycleMs - now) / stepMs));
   // A step after the night pause is not "late": no catch-up for the night.
-  const afterNight = sim.country === "US" && !!sim.lastTickAt && now - sim.lastTickAt > 60 * 60_000 && isNight(sim, sim.lastTickAt + stepMs);
+  const afterNight = !!sim.lastTickAt && now - sim.lastTickAt > 60 * 60_000 && isNight(sim, sim.lastTickAt + stepMs);
   const missed = opts.force || !sim.lastTickAt || afterNight ? 1 : Math.min(10, Math.max(1, Math.floor((now - sim.lastTickAt + 5_000) / stepMs)));
   const size = (left: number, per: number, max: number) => Math.min(left, max, Math.max(per * missed, Math.ceil(left / stepsLeft)));
   const goN = size(cyc.go - cyc.gone, s.stepGo, MAX_GO_PER_STEP);
