@@ -222,8 +222,10 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
         }
       }
     }));
-    setAiFailed(failed);
-    if (failed) toast.warning(`${plural(failed, "gig")} without a photo`, `${lastError} They post without one, or press Get images again.`);
+    // Everything not done counts: a missing key stops the rest, Stop too.
+    const without = total - (done - failed);
+    setAiFailed(without);
+    if (without) toast.warning(`${plural(without, "gig")} without a photo`, `${lastError || "Stopped."} They post without one, or press Get images again.`);
   };
 
   const addPhotos = (skill: string, files: File[]) => {
@@ -624,7 +626,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
                 <span className="wb-chip">{withPhotos} with photos</span>
                 {!busy && gigs.some((g) => !hasPhoto(g.id) && status.get(g.id)?.state !== "posted") && (
                   <button type="button" className="dh-link" onClick={() => makeImages(gigs.filter((g) => !hasPhoto(g.id) && status.get(g.id)?.state !== "posted")).finally(() => setBusy(""))}>
-                    <Sparkles size={12} style={{ verticalAlign: -2 }} /> Get images{aiFailed ? ` (${aiFailed} without)` : ""}
+                    <Sparkles size={12} style={{ verticalAlign: -2 }} /> Get images ({gigs.filter((g) => !hasPhoto(g.id) && status.get(g.id)?.state !== "posted").length} without)
                   </button>
                 )}
                 {counts.posted > 0 && <span className="wb-chip" style={{ color: "var(--green)" }}><CheckCircle size={12} /> {counts.posted} posted</span>}
