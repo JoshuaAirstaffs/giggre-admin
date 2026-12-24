@@ -320,15 +320,16 @@ export default function BulkMap() {
     for (const p of pins) c[p.state] = (c[p.state] ?? 0) + 1;
     return c;
   }, [pins]);
-  if (!ctx) return null;
-  const { country, setCountry, area, setArea } = ctx;
-
   // A finished new area is locked (no new circle / drawing) until it's posted:
   // saved as a gig simulation or a Post to Hire card. Clear lets go of it.
   const near = (a: LatLng[], b: LatLng[]) => a.length === b.length && a.every((p, i) => Math.abs(p.lat - b[i].lat) < 1e-6 && Math.abs(p.lng - b[i].lng) < 1e-6);
-  const areaPosted = !!area && savedAreas.some((s) => near(s.area, area));
-  const lockOn = locked && !!area && !areaPosted && !ctx.activeSimId && !ctx.hireCardOpen;
-  useEffect(() => { if (locked && (!area || areaPosted || ctx.activeSimId || ctx.hireCardOpen)) setLocked(false); }, [locked, area, areaPosted, ctx.activeSimId, ctx.hireCardOpen]);
+  const areaNowLock = ctx?.area ?? null;
+  const areaPosted = !!areaNowLock && savedAreas.some((s) => near(s.area, areaNowLock));
+  const lockOn = locked && !!areaNowLock && !areaPosted && !ctx?.activeSimId && !ctx?.hireCardOpen;
+  useEffect(() => { if (locked && (!areaNowLock || areaPosted || ctx?.activeSimId || ctx?.hireCardOpen)) setLocked(false); }, [locked, areaNowLock, areaPosted, ctx?.activeSimId, ctx?.hireCardOpen]);
+  if (!ctx) return null;
+  const { country, setCountry, area, setArea } = ctx;
+
   const startDraw = (m: DrawMode) => { if (lockOn) return; setMode(m); setDraft([]); setCircle(null); setDrawing(true); };
   // The country comes from where the area is drawn (no separate country choice).
   const [outside, setOutside] = useState(false);
