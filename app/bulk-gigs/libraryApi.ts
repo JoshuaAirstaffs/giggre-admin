@@ -20,16 +20,13 @@ async function call<T>(body: object): Promise<T> {
   return data;
 }
 
-/** The city a gig is in, as the library counts it (a photo repeats only in other cities). */
-export const cityOf = (place?: Record<string, string> | null) =>
-  [place?.city, place?.province ?? place?.state ?? place?.region, place?.countryCode].filter(Boolean).join(", ");
 
 export const libraryApi = {
   list: () => call<{ skills: LibrarySkill[]; min: number; max: number }>({ action: "list" }),
   items: (skill: string) => call<{ items: LibraryItem[] }>({ action: "items", skill }).then((r) => r.items),
   /** A photo for one gig: from the library, or a new one made (and saved) when needed. */
-  pick: async (g: { skill: string; title: string; description: string; place?: Record<string, string> | null }): Promise<LibPick | null> => {
-    const r = await call<{ item: { id: string; url: string } | null; made: boolean; error?: string }>({ action: "pick", skill: g.skill, title: g.title, description: g.description, city: cityOf(g.place) });
+  pick: async (g: { skill: string; title: string; description: string; lat?: number; lng?: number }): Promise<LibPick | null> => {
+    const r = await call<{ item: { id: string; url: string } | null; made: boolean; error?: string }>({ action: "pick", skill: g.skill, title: g.title, description: g.description, lat: g.lat, lng: g.lng });
     if (!r.item) { if (r.error) throw new Error(r.error); return null; }
     return { ...r.item, made: r.made };
   },

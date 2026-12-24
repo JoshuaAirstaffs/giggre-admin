@@ -194,7 +194,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
   // ── Library photos: one per gig ──────────────────────────────────────────
   // Each gig takes a photo from the image library of its skill: new ones are
   // made (and saved there) while the library is small or every photo was used
-  // in that city already; otherwise a library photo not used in that city.
+  // within 50 miles already; otherwise a library photo not used within 50 miles.
   // "Images 3/100…" before posting; Stop keeps what's done.
   const makeImages = async (list: GenGig[], fresh = false) => {
     const todo = (fresh ? list : list.filter((g) => !aiPhotos.has(g.id))).filter((g) => !photosFor.has(g.id));
@@ -222,8 +222,10 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
         }
       }
     }));
-    setAiFailed(failed);
-    if (failed) toast.warning(`${plural(failed, "gig")} without a photo`, `${lastError} They post without one, or press Get images again.`);
+    // Everything not done counts: a missing key stops the rest, Stop too.
+    const without = total - (done - failed);
+    setAiFailed(without);
+    if (without) toast.warning(`${plural(without, "gig")} without a photo`, `${lastError || "Stopped."} They post without one, or press Get images again.`);
   };
 
   const addPhotos = (skill: string, files: File[]) => {
@@ -624,7 +626,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
                 <span className="wb-chip">{withPhotos} with photos</span>
                 {!busy && gigs.some((g) => !hasPhoto(g.id) && status.get(g.id)?.state !== "posted") && (
                   <button type="button" className="dh-link" onClick={() => makeImages(gigs.filter((g) => !hasPhoto(g.id) && status.get(g.id)?.state !== "posted")).finally(() => setBusy(""))}>
-                    <Sparkles size={12} style={{ verticalAlign: -2 }} /> Get images{aiFailed ? ` (${aiFailed} without)` : ""}
+                    <Sparkles size={12} style={{ verticalAlign: -2 }} /> Get images ({gigs.filter((g) => !hasPhoto(g.id) && status.get(g.id)?.state !== "posted").length} without)
                   </button>
                 )}
                 {counts.posted > 0 && <span className="wb-chip" style={{ color: "var(--green)" }}><CheckCircle size={12} /> {counts.posted} posted</span>}

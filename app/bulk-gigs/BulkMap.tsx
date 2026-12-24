@@ -559,15 +559,14 @@ export default function BulkMap() {
 
       {slot ? createPortal(tools, slot) : tools}
 
-      {/* Image library (photos per skill for generated gigs): top left of the map. */}
-      <div className="bm-lib"><ImageLibraryButton /></div>
-
       {/* Online gigworkers: on the map itself, always there (top middle). */}
       <div className={`bm-users${showUsers ? " on" : ""}`}>
         <label>
           <input type="checkbox" checked={showUsers} onChange={(e) => setShowUsers(e.target.checked)} />
           <span style={{ display: "inline-flex" }} dangerouslySetInnerHTML={{ __html: workerSvg(USER_COLOR, 16) }} /> Show online gigworkers
         </label>
+        {/* Image library (photos per GSIN skill for generated gigs), in the same always-visible bar. */}
+        <ImageLibraryButton />
         {showUsers && (
           <span className="bm-users-n">
             {online.loading ? "Loading…" : online.error ? <span style={{ color: "var(--red)" }}>{online.error}</span>

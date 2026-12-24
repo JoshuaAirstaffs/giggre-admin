@@ -97,7 +97,7 @@ export default function ImageLibrary({ open, onClose }: { open: boolean; onClose
       `}</style>
       <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; upload(fs); }} />
       <p className="il-note" style={{ marginTop: 0 }}>
-        Generated gigs and gig simulations take their photo from here. While a skill has under {limits.min} photos, new ones are made with AI and saved here; after that a photo not used yet in the gig's city is picked (new ones only when all were used there, up to {limits.max}). A photo repeats only in different cities.
+        Generated gigs and gig simulations take their photo from here. While a skill has under {limits.min} photos, new ones are made with AI and saved here; after that a photo not used within 50 miles of the gig is picked (new ones only when every photo was used that close, up to {limits.max}). No two gigs within 50 miles share a photo.
       </p>
       <div className="il-head" style={{ padding: "8px 10px", border: "1px solid var(--border)", borderRadius: 10 }}>
         <span>Gig simulation gigs posted without a photo: <b>{without == null ? "…" : without.length}</b></span>
@@ -132,10 +132,10 @@ export default function ImageLibrary({ open, onClose }: { open: boolean; onClose
                 : (
                   <div className="il-grid">
                     {items.map((it) => (
-                      <div key={it.id} className="il-item" title={[it.title, it.cities.length ? `Used in: ${it.cities.join(" · ")}` : "Not used yet"].filter(Boolean).join("\n")}>
+                      <div key={it.id} className="il-item" title={[it.title, it.spots.length ? `Used by ${it.uses} gig${it.uses === 1 ? "" : "s"} in ${it.spots.length} spot${it.spots.length === 1 ? "" : "s"} (never two within 50 miles)` : "Not used yet"].filter(Boolean).join("\n")}>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src={it.url} alt={it.title ?? skill} loading="lazy" />
-                        <span className="il-tag">{it.source === "upload" ? "Uploaded" : "AI"} · {it.cities.length} {it.cities.length === 1 ? "city" : "cities"}</span>
+                        <span className="il-tag">{it.source === "upload" ? "Uploaded" : "AI"} · {it.uses} {it.uses === 1 ? "gig" : "gigs"}</span>
                         <button type="button" className="il-del" aria-label="Delete photo" onClick={() => remove(it)}><Trash2 size={13} /></button>
                       </div>
                     ))}
