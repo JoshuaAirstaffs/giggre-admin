@@ -30,6 +30,10 @@ async function call<T extends object>(body: object): Promise<T> {
 const key = (q: string) => q.trim().toLowerCase();
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+/** Gigs per delete request: the route takes up to 500, but each gig is its own
+ *  transaction and the route has 60 s, so smaller batches stay well inside it. */
+const DELETE_BATCH = 100;
+
 type DeleteResult = {
   deleted: { id: string; title: string; hostId: string }[];
   skipped: { id: string; title: string; reason: string }[];
@@ -58,6 +62,7 @@ export default function DeleteHostGigs() {
   const [readingFile, setReadingFile] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [delProgress, setDelProgress] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
   const lookupFor = (entry: string): HostLookup | undefined =>
@@ -213,11 +218,23 @@ export default function DeleteHostGigs() {
     if (!result || chosen.length === 0 || deleting) return;
     setDeleting(true);
     try {
-      const r = await call<DeleteResult>({
-        action: "delete",
-        hostIds: [...foundHosts.keys()],
-        gigIds: chosen.map((g) => g.id),
-      });
+      const ids = chosen.map((g) => g.id);
+      const r: DeleteResult = { deleted: [], skipped: [], failed: [] };
+      for (let i = 0; i < ids.length; i += DELETE_BATCH) {
+        setDelProgress(`Deleting ${Math.min(i + DELETE_BATCH, ids.length)}/${ids.length}…`);
+        const part = await call<DeleteResult>({
+          action: "delete",
+          hostIds: [...foundHosts.keys()],
+          gigIds: ids.slice(i, i + DELETE_BATCH),
+        }).catch((e: any) => {
+          // Keep what earlier batches did; mark this batch failed and go on.
+          const err = e?.message ?? "Delete failed.";
+          return { deleted: [], skipped: [], failed: ids.slice(i, i + DELETE_BATCH).map((id) => ({ id, title: "", error: err })) } as DeleteResult;
+        });
+        r.deleted.push(...part.deleted);
+        r.skipped.push(...part.skipped);
+        r.failed.push(...part.failed);
+      }
       const n = r.deleted.length;
       if (n > 0) {
         toast.success(`${n} gig${n === 1 ? "" : "s"} deleted`, r.skipped.length ? `${r.skipped.length} kept because someone acted on them meanwhile.` : undefined);
@@ -245,6 +262,7 @@ export default function DeleteHostGigs() {
       toast.error("Delete failed", e.message);
     } finally {
       setDeleting(false);
+      setDelProgress("");
     }
   };
 
@@ -432,7 +450,7 @@ export default function DeleteHostGigs() {
         loading={deleting}
         danger
         title={`Delete ${chosen.length} gig${chosen.length === 1 ? "" : "s"} permanently?`}
-        confirmLabel={`Delete ${chosen.length} gig${chosen.length === 1 ? "" : "s"}`}
+        confirmLabel={delProgress || `Delete ${chosen.length} gig${chosen.length === 1 ? "" : "s"}`}
         message={(() => {
           const hosts = new Set(chosen.map((g) => g.hostId)).size;
           return `This permanently deletes these Open Gigs from ${hosts} host${hosts === 1 ? "" : "s"}. Workers will no longer see them. This can't be undone.`;
