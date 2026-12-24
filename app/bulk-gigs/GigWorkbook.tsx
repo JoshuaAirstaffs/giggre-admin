@@ -553,10 +553,17 @@ export default function GigWorkbook() {
       if (toDelete.length) {
         setDelState((m) => { const n = new Map(m); for (const d of toDelete) n.set(d.n, { state: "deleting" }); return n; });
         try {
-          const r = await post<{ deleted: { id: string }[]; skipped: { id: string; reason: string }[]; failed: { id: string; error: string }[] }>(
-            "/api/admin/bulk-gigs/host-gigs",
-            { action: "delete", hostIds: [...new Set(toDelete.map((d) => d.hostId!))], gigIds: toDelete.map((d) => d.gigId) },
-          );
+          // In batches of 100: the route takes at most 500 gigs and has 60 s.
+          type Del = { deleted: { id: string }[]; skipped: { id: string; reason: string }[]; failed: { id: string; error: string }[] };
+          const r: Del = { deleted: [], skipped: [], failed: [] };
+          for (let i = 0; i < toDelete.length; i += 100) {
+            const batch = toDelete.slice(i, i + 100);
+            const part = await post<Del>(
+              "/api/admin/bulk-gigs/host-gigs",
+              { action: "delete", hostIds: [...new Set(batch.map((d) => d.hostId!))], gigIds: batch.map((d) => d.gigId) },
+            ).catch((e: any) => ({ deleted: [], skipped: [], failed: batch.map((d) => ({ id: d.gigId, error: e?.message ?? "Not deleted." })) }) as Del);
+            r.deleted.push(...part.deleted); r.skipped.push(...part.skipped); r.failed.push(...part.failed);
+          }
           const gone = new Set(r.deleted.map((d) => d.id));
           const kept = new Map(r.skipped.map((s) => [s.id, s.reason]));
           const err = new Map(r.failed.map((s) => [s.id, s.error]));
