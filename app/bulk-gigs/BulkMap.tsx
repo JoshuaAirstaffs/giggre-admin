@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { APIProvider, AdvancedMarker, ColorScheme, InfoWindow, Map, useMap } from "@vis.gl/react-google-maps";
-import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
+import { Check, Circle as CircleIcon, Lock, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
 import { GIG_AREA_COLOR, HIRE_AREA_COLOR, HIRE_COLOR, PIN_LOOK, areaCenter, areaColorOf, hireLook, hireState, hireSvg, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, polygonKm2, recommendedHirePosts, useMapArea, workerSvg, type CircleDraft, type DrawMode, type HirePin, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
@@ -236,6 +236,7 @@ export default function BulkMap() {
   const [draft, setDraft] = useState<LatLng[]>([]);
   const [mode, setMode] = useState<DrawMode>("circle");
   const [circle, setCircle] = useState<CircleDraft | null>(null);
+  const [locked, setLocked] = useState(false);
   // Online app users (read-only, off by default).
   const [showUsers, setShowUsers] = useState(false);
   const online = useOnlineUsers(showUsers);
@@ -304,7 +305,13 @@ export default function BulkMap() {
   if (!ctx) return null;
   const { country, setCountry, area, setArea } = ctx;
 
-  const startDraw = (m: DrawMode) => { setMode(m); setDraft([]); setCircle(null); setDrawing(true); };
+  // A finished new area is locked (no new circle / drawing) until it's posted:
+  // saved as a gig simulation or a Post to Hire card. Clear lets go of it.
+  const near = (a: LatLng[], b: LatLng[]) => a.length === b.length && a.every((p, i) => Math.abs(p.lat - b[i].lat) < 1e-6 && Math.abs(p.lng - b[i].lng) < 1e-6);
+  const areaPosted = !!area && savedAreas.some((s) => near(s.area, area));
+  const lockOn = locked && !!area && !areaPosted && !ctx.activeSimId && !ctx.hireCardOpen;
+  useEffect(() => { if (locked && (!area || areaPosted || ctx.activeSimId || ctx.hireCardOpen)) setLocked(false); }, [locked, area, areaPosted, ctx.activeSimId, ctx.hireCardOpen]);
+  const startDraw = (m: DrawMode) => { if (lockOn) return; setMode(m); setDraft([]); setCircle(null); setDrawing(true); };
   // The country comes from where the area is drawn (no separate country choice).
   const [outside, setOutside] = useState(false);
   const [jump, setJump] = useState<{ country: GenCountry; n: number }>({ country: "PH", n: 0 });
@@ -317,6 +324,7 @@ export default function BulkMap() {
     setOutside(false);
     if (c !== ctx?.country) ctx?.setCountry(c);
     setArea(a);
+    setLocked(true);
   };
   const finish = () => { if (draft.length >= 3) placeArea(draft); setDrawing(false); setDraft([]); };
   const cancel = () => { setDrawing(false); setDraft([]); setCircle(null); };
@@ -371,10 +379,11 @@ export default function BulkMap() {
         ) : (
           <>
             <div className="bm-row">
-              <button type="button" className="bm-btn primary" onClick={() => startDraw("circle")}><CircleIcon size={13} /> Circle</button>
-              <button type="button" className="bm-btn primary" onClick={() => startDraw("corners")}><Pentagon size={13} /> Draw</button>
+              <button type="button" className="bm-btn primary" disabled={lockOn} title={lockOn ? "Post this area first (or Clear it)" : undefined} onClick={() => startDraw("circle")}><CircleIcon size={13} /> Circle</button>
+              <button type="button" className="bm-btn primary" disabled={lockOn} title={lockOn ? "Post this area first (or Clear it)" : undefined} onClick={() => startDraw("corners")}><Pentagon size={13} /> Draw</button>
               {area && <button type="button" className="bm-btn" onClick={() => setArea(null)}><Trash2 size={13} /> Clear</button>}
             </div>
+            {lockOn && <p className="bm-note" style={{ color: "var(--amber, #d97706)" }}><Lock size={12} style={{ verticalAlign: -2 }} /> Area locked until it's posted. To start over, <b>Clear</b> it.</p>}
             <p className="bm-note">
               {area
                 ? hireMode ? <>Post to Hire posts go only inside the blue area (~{polygonKm2(area) < 10 ? polygonKm2(area).toFixed(1) : Math.round(polygonKm2(area)).toLocaleString()} km²), where people are. Recommended: <b>~{recommendedHirePosts(polygonKm2(area)).toLocaleString()} workers</b>. To change it, make a new circle or drawing.</>
