@@ -5,9 +5,11 @@
 //   - A skill with fewer than MIN_IMAGES photos: a NEW photo is made (Gemini,
 //     from the gig's title and description) and saved in the library.
 //   - From MIN_IMAGES on: a random library photo not used yet in the gig's
-//     city. Every photo of the skill already used there: a new one is made,
-//     up to MAX_IMAGES per skill; past that a photo may repeat in a city.
-//   - A photo may repeat, but only in different cities.
+//     within 50 miles of the gig. Every photo of the skill already used that
+//     close: a new one is made, up to MAX_IMAGES per skill; past that the
+//     least-used photos may repeat even close by.
+//   - A photo may repeat, but only more than 50 miles (REUSE_RADIUS_M) away
+//     from every gig that already has it.
 //   - Nothing is thrown away: every photo made is saved in the library.
 //   - The library keeps the original; a gig gets its own COPY in the host's
 //     gig_images folder (the gig create route only takes those, and deleting
@@ -15,7 +17,7 @@
 //
 //   POST JSON { action: "list" }                         → { skills: [{ skill, count, ai, uploaded }] }
 //   POST JSON { action: "items", skill }                 → { items: [...] }
-//   POST JSON { action: "pick", skill, city, title, description, generate? }
+//   POST JSON { action: "pick", skill, lat, lng, title, description, generate? }
 //                                                        → { item: { id, url } | null, made: boolean }
 //   POST JSON { action: "use", id, hostId }              → { url, path } (copy for one gig)
 //   POST JSON { action: "delete", id }                   → { ok } (gigs keep their copies)
@@ -43,7 +45,24 @@ const MODEL = process.env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image";
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const MAX_UPLOAD = 8 * 1024 * 1024;
 
-export interface LibraryItem { id: string; skill: string; url: string; source: "ai" | "upload"; cities: string[]; uses: number; title?: string; createdAt: number | null }
+/** Where a library photo was used (a gig's spot). */
+type Spot = { lat: number; lng: number };
+export interface LibraryItem { id: string; skill: string; url: string; source: "ai" | "upload"; spots: Spot[]; uses: number; title?: string; createdAt: number | null }
+
+/** No two gigs within this distance share a photo: 50 miles. */
+const REUSE_RADIUS_M = 50 * 1609.344;
+const distM = (a: Spot, b: Spot) => {
+  const r = 6_371_000, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * r * Math.asin(Math.sqrt(h));
+};
+/** Whether a photo was used within 50 miles of this spot already. */
+const usedNear = (spots: Spot[], at: Spot | null) => !!at && spots.some((s) => distM(s, at) < REUSE_RADIUS_M);
+const spotOf = (lat: unknown, lng: unknown): Spot | null => {
+  const a = Number(lat), b = Number(lng);
+  return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a) <= 90 && Math.abs(b) <= 180 && (a || b) ? { lat: Math.round(a * 1e4) / 1e4, lng: Math.round(b * 1e4) / 1e4 } : null;
+};
 
 async function authorize(req: NextRequest): Promise<{ uid: string } | { error: NextResponse }> {
   if (isSystemCall(req)) return { uid: SYSTEM_ACTOR.uid };
@@ -63,17 +82,15 @@ const clip = (v: unknown, n: number) => String(v ?? "").replace(/\s+/g, " ").tri
 /** One key per skill however it's typed: "Dishwashing " = "dishwashing". */
 const skillKey = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 const folderOf = (s: string) => skillKey(s).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "skill";
-/** The city a photo was used in (city, province/state, country), lower case. */
-const cityKey = (c: unknown) => clip(c, 160).toLowerCase();
 
 const toItem = (id: string, d: any): LibraryItem => ({
   id, skill: String(d.skill ?? ""), url: String(d.url ?? ""), source: d.source === "upload" ? "upload" : "ai",
-  cities: Array.isArray(d.cities) ? d.cities : [], uses: Number(d.uses ?? 0), title: d.title || undefined,
+  spots: Array.isArray(d.spots) ? d.spots.filter((s: any) => Number.isFinite(s?.lat) && Number.isFinite(s?.lng)) : [], uses: Number(d.uses ?? 0), title: d.title || undefined,
   createdAt: d.createdAt?.toMillis?.() ?? null,
 });
 
 /** Saves an image (shrunk to a 1024 px JPEG) in the library. */
-async function saveItem(skill: string, bytes: Buffer, source: "ai" | "upload", extra: { title?: string; cities?: string[]; by: string }): Promise<LibraryItem> {
+async function saveItem(skill: string, bytes: Buffer, source: "ai" | "upload", extra: { title?: string; spots?: Spot[]; by: string }): Promise<LibraryItem> {
   const jpg = await sharp(bytes).rotate().resize(1024, 1024, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
   const ref = adminDb.collection(COL).doc();
   const path = `gig_image_library/${folderOf(skill)}/${ref.id}.jpg`;
@@ -81,7 +98,7 @@ async function saveItem(skill: string, bytes: Buffer, source: "ai" | "upload", e
   const bucket = adminStorage.bucket();
   await bucket.file(path).save(jpg, { resumable: false, metadata: { contentType: "image/jpeg", metadata: { firebaseStorageDownloadTokens: token, uploadedBy: extra.by } } });
   const url = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
-  const data = { skill, skillKey: skillKey(skill), url, path, source, cities: extra.cities ?? [], uses: extra.cities?.length ? 1 : 0, ...(extra.title ? { title: extra.title } : {}), createdBy: extra.by, createdAt: FieldValue.serverTimestamp() };
+  const data = { skill, skillKey: skillKey(skill), url, path, source, spots: extra.spots ?? [], uses: extra.spots?.length ? 1 : 0, ...(extra.title ? { title: extra.title } : {}), createdBy: extra.by, createdAt: FieldValue.serverTimestamp() };
   await ref.set(data);
   return toItem(ref.id, { ...data, createdAt: null });
 }
@@ -110,15 +127,15 @@ async function makeImage(skill: string, title: string, description: string): Pro
   return Buffer.from(part.inlineData.data, "base64");
 }
 
-/** Marks a library photo as used in a city, unless another gig took it there first. */
-async function claim(id: string, city: string, allowRepeat: boolean): Promise<boolean> {
+/** Marks a library photo as used at this spot, unless another gig within 50 miles took it first. */
+async function claim(id: string, at: Spot | null, allowRepeat: boolean): Promise<boolean> {
   return adminDb.runTransaction(async (tx) => {
     const ref = adminDb.collection(COL).doc(id);
     const cur = await tx.get(ref);
     if (!cur.exists) return false;
-    const cities: string[] = cur.data()!.cities ?? [];
-    if (city && cities.includes(city) && !allowRepeat) return false;
-    tx.update(ref, { ...(city && !cities.includes(city) ? { cities: FieldValue.arrayUnion(city) } : {}), uses: FieldValue.increment(1) });
+    const spots: Spot[] = Array.isArray(cur.data()!.spots) ? cur.data()!.spots : [];
+    if (usedNear(spots, at) && !allowRepeat) return false;
+    tx.update(ref, { ...(at ? { spots: FieldValue.arrayUnion(at) } : {}), uses: FieldValue.increment(1) });
     return true;
   });
 }
@@ -131,19 +148,19 @@ async function pickItem(body: any, by: string): Promise<Picked> {
   const skill = clip(body?.skill, 80);
   const title = clip(body?.title, 200);
   const description = clip(body?.description, 600);
-  const city = cityKey(body?.city);
+  const at = spotOf(body?.lat, body?.lng);
   const mayMake = body?.generate !== false;
   if (!skill) return { item: null, made: false, error: "No skill." };
   const snap = await adminDb.collection(COL).where("skillKey", "==", skillKey(skill)).get();
   const all = snap.docs.map((d) => toItem(d.id, d.data()));
-  const unusedHere = shuffle(all.filter((x) => !city || !x.cities.includes(city)));
+  const unusedHere = shuffle(all.filter((x) => !usedNear(x.spots, at)));
 
   const make = async (): Promise<Picked> => {
-    const item = await saveItem(skill, await makeImage(skill, title, description), "ai", { title, cities: city ? [city] : [], by });
+    const item = await saveItem(skill, await makeImage(skill, title, description), "ai", { title, spots: at ? [at] : [], by });
     return { item: { id: item.id, url: item.url }, made: true };
   };
   const reuse = async (list: LibraryItem[], allowRepeat: boolean): Promise<Picked | null> => {
-    for (const x of list) if (await claim(x.id, city, allowRepeat)) return { item: { id: x.id, url: x.url }, made: false };
+    for (const x of list) if (await claim(x.id, at, allowRepeat)) return { item: { id: x.id, url: x.url }, made: false };
     return null;
   };
 
@@ -156,7 +173,7 @@ async function pickItem(body: any, by: string): Promise<Picked> {
   }
   const r = await reuse(unusedHere, false);
   if (r) return r;
-  // Every photo already used in this city: a new one (up to MAX_IMAGES), else a repeat.
+  // Every photo already used within 50 miles: a new one (up to MAX_IMAGES), else a repeat.
   if (all.length < MAX_IMAGES && mayMake) {
     try { return await make(); } catch (e: any) { if (!all.length) return { item: null, made: false, error: String(e?.message ?? e) }; }
   }
@@ -202,10 +219,10 @@ async function attach(gigId: string, by: string) {
   if (!needsPhoto(g)) return { ok: false, skipped: true };
   const inSim = await adminDb.collection("gig_simulations").where("gigIds", "array-contains", gigId).limit(1).get();
   if (inSim.empty) return { ok: false, error: "Not a gig simulation gig." };
-  const p = g!.place ?? {};
-  const city = [p.city, p.province ?? p.region, p.countryCode].filter(Boolean).join(", ");
+  // The public location (~1 km off) is close enough for a 50-mile rule.
+  const loc = g!.location;
   const skill = String((Array.isArray(g!.requiredSkills) ? g!.requiredSkills[0] : "") ?? "");
-  const picked = await pickItem({ skill, title: g!.title, description: g!.description, city }, by);
+  const picked = await pickItem({ skill, title: g!.title, description: g!.description, lat: loc?.latitude, lng: loc?.longitude }, by);
   if (!picked.item) return { ok: false, error: picked.error ?? "No photo in the library for this skill yet." };
   const copy = await copyFor(picked.item.id, String(g!.hostId ?? ""));
   // Only if it still has none and nobody applied meanwhile.

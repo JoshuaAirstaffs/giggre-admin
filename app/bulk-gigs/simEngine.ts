@@ -211,8 +211,7 @@ const SIM_NEW_IMAGES_PER_STEP = 3;
 
 /** A photo for a new simulation gig from the image library (see image-library/route.ts), copied for its host. */
 async function libraryPhoto(g: GenGig, mayMake: boolean): Promise<string | null> {
-  const city = [g.place?.city, g.place?.province ?? g.place?.region, g.place?.countryCode].filter(Boolean).join(", ");
-  const r = await send("/api/admin/bulk-gigs/image-library", { action: "pick", skill: g.skill, title: g.title, description: g.description, city, generate: mayMake });
+  const r = await send("/api/admin/bulk-gigs/image-library", { action: "pick", skill: g.skill, title: g.title, description: g.description, lat: g.lat, lng: g.lng, generate: mayMake });
   const id = r.ok ? r.data?.item?.id : null;
   if (!id) return null;
   const u = await send("/api/admin/bulk-gigs/image-library", { action: "use", id, hostId: g.hostId });

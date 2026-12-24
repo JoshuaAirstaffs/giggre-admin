@@ -194,7 +194,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
   // ── Library photos: one per gig ──────────────────────────────────────────
   // Each gig takes a photo from the image library of its skill: new ones are
   // made (and saved there) while the library is small or every photo was used
-  // in that city already; otherwise a library photo not used in that city.
+  // within 50 miles already; otherwise a library photo not used within 50 miles.
   // "Images 3/100…" before posting; Stop keeps what's done.
   const makeImages = async (list: GenGig[], fresh = false) => {
     const todo = (fresh ? list : list.filter((g) => !aiPhotos.has(g.id))).filter((g) => !photosFor.has(g.id));
