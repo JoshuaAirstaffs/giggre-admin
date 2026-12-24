@@ -6,6 +6,7 @@
 // bad ones (gigs that already use a photo keep their own copy).
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ImagePlus, Images, Loader2, Trash2 } from "lucide-react";
 import Modal from "@/components/ui/Modal";
 import { toast } from "@/components/ui/Toaster";
@@ -51,7 +52,11 @@ export default function ImageLibrary({ open, onClose }: { open: boolean; onClose
     loadWithout(); loadSkills(); if (skill) loadItems(skill);
   };
 
-  const loadSkills = () => libraryApi.list().then((r) => { setSkills(r.skills); setLimits({ min: r.min, max: r.max }); }).catch((e) => toast.error("Couldn't load the image library", e.message));
+  const loadSkills = () => libraryApi.list().then((r) => {
+    setSkills(r.skills); setLimits({ min: r.min, max: r.max });
+    // An empty library: show every skill (GSIN), so photos can be uploaded to one.
+    if (!r.skills.some((s) => s.count > 0)) setOnlyWith(false);
+  }).catch((e) => toast.error("Couldn't load the image library", e.message));
   const loadItems = (s: string) => { setItems(null); libraryApi.items(s).then(setItems).catch((e) => { toast.error("Couldn't load the photos", e.message); setItems([]); }); };
   useEffect(() => { if (open) { loadSkills(); loadWithout(); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (open && skill) loadItems(skill); }, [open, skill]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -77,7 +82,9 @@ export default function ImageLibrary({ open, onClose }: { open: boolean; onClose
   const shown = (skills ?? []).filter((s) => (!onlyWith || s.count > 0) && s.skill.toLowerCase().includes(find.trim().toLowerCase()));
   const cur = skills?.find((s) => s.skill === skill);
 
-  return (
+  // On document.body: the map's top bar is transformed, which would trap a fixed overlay inside it.
+  if (!open || typeof document === "undefined") return null;
+  return createPortal(
     <Modal open={open} onClose={onClose} title="Gig image library" size="xl">
       <style>{`
         .il { display: grid; grid-template-columns: 240px 1fr; gap: 14px; min-height: 420px; }
@@ -145,7 +152,8 @@ export default function ImageLibrary({ open, onClose }: { open: boolean; onClose
           )}
         </div>
       </div>
-    </Modal>
+    </Modal>,
+    document.body,
   );
 }
 
