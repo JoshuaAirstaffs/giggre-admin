@@ -6,6 +6,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ImageLibraryButton } from "./ImageLibrary";
 import { APIProvider, AdvancedMarker, ColorScheme, InfoWindow, Map, useMap } from "@vis.gl/react-google-maps";
 import { Check, Circle as CircleIcon, Lock, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
@@ -464,6 +465,8 @@ export default function BulkMap() {
         .bm-legend i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); display: inline-block; }
         .bm-users { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 5; display: inline-flex; align-items: center; gap: 10px; padding: 7px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-surface); box-shadow: 0 6px 24px rgba(0,0,0,.16); font-size: 12.5px; color: var(--text-primary); white-space: nowrap; }
         .bm-users.on { border-color: ${USER_COLOR}; }
+        .bm-lib { position: absolute; top: 14px; left: 14px; z-index: 5; }
+        .bm-lib .bm-btn { background: var(--bg-surface); box-shadow: 0 6px 24px rgba(0,0,0,.16); }
         .leaflet-tooltip.bm-osm-tip { width: 280px; white-space: normal; }
         .bm-user-pop { min-width: 180px; font-family: "DM Sans", sans-serif; color: #334155; font-size: 12px; }
         .bm-user-pop .st { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 20px; background: ${USER_COLOR}22; color: ${USER_COLOR}; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 6px; }
@@ -555,6 +558,9 @@ export default function BulkMap() {
       )}
 
       {slot ? createPortal(tools, slot) : tools}
+
+      {/* Image library (photos per skill for generated gigs): top left of the map. */}
+      <div className="bm-lib"><ImageLibraryButton /></div>
 
       {/* Online gigworkers: on the map itself, always there (top middle). */}
       <div className={`bm-users${showUsers ? " on" : ""}`}>

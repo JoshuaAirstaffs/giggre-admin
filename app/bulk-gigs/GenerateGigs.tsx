@@ -29,6 +29,7 @@ import { HAS_GOOGLE_KEY, osmAddressesAt, osmAreaBounds, osmStreetPlaces } from "
 import { crowdOf, crowdedPoints, freeOf, onStreets } from "./crowd";
 import { middleOf, weatherAt, weatherFor } from "./weather";
 import { simZone, toZone } from "./simEngine";
+import { libraryApi, type LibPick } from "./libraryApi";
 
 const MAX_GEN = 1000;
 /** Gigs posted at the same time (never two for one host at once). */
@@ -146,8 +147,8 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
 
   const [status, setStatus] = useState<Map<string, St>>(new Map());
   const [photos, setPhotos] = useState<Map<string, Photo[]>>(new Map());
-  // One AI photo per gig (from its title and description), made right after Generate.
-  const [aiPhotos, setAiPhotos] = useState<Map<string, Photo>>(new Map());
+  // One library photo per gig (image library: reused per skill, or made new from the title and description), right after Generate.
+  const [aiPhotos, setAiPhotos] = useState<Map<string, LibPick>>(new Map());
   const [aiOn, setAiOn] = useState(true);
   const [aiFailed, setAiFailed] = useState(0);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -184,51 +185,45 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
       const order = [...list].sort((a, b) => hashId(a.id) - hashId(b.id));
       pool.forEach((p, i) => { if (order[i]) out.set(order[i].id, [p]); });
     }
-    // A hand-added photo wins; otherwise the gig's own AI photo.
-    for (const g of gigs) if (!out.has(g.id) && aiPhotos.has(g.id)) out.set(g.id, [aiPhotos.get(g.id)!]);
     return out;
-  }, [gigs, photos, aiPhotos]);
+  }, [gigs, photos]);
+  /** The photo a gig shows: a hand-added one wins, else its library photo. */
+  const thumbOf = (id: string) => photosFor.get(id)?.[0]?.url ?? aiPhotos.get(id)?.url;
+  const hasPhoto = (id: string) => photosFor.has(id) || aiPhotos.has(id);
 
-  // ── AI photos: one per gig, made from its title and description ─────────
-  // ("Generating image 3/100…" before posting; Stop keeps what's made.)
+  // ── Library photos: one per gig ──────────────────────────────────────────
+  // Each gig takes a photo from the image library of its skill: new ones are
+  // made (and saved there) while the library is small or every photo was used
+  // in that city already; otherwise a library photo not used in that city.
+  // "Images 3/100…" before posting; Stop keeps what's done.
   const makeImages = async (list: GenGig[], fresh = false) => {
-    const todo = fresh ? list : list.filter((g) => !aiPhotos.has(g.id));
+    const todo = (fresh ? list : list.filter((g) => !aiPhotos.has(g.id))).filter((g) => !photosFor.has(g.id));
     if (!todo.length) return;
     stopRef.current = false;
-    const made = new Map<string, Photo>();
-    let done = 0, failed = 0, lastError = "";
+    let done = 0, failed = 0, made = 0, lastError = "";
     const total = todo.length;
     const queue = [...todo];
-    setBusy(`Generating image 0/${total}…`);
-    const token = await auth.currentUser?.getIdToken();
+    const label = () => `Images ${done}/${total}… (${made} new, ${done - made - failed} from the library)`;
+    setBusy(label());
     await Promise.all(Array.from({ length: Math.min(IMAGE_PARALLEL, queue.length) }, async () => {
       while (queue.length && !stopRef.current) {
         const g = queue.shift()!;
         try {
-          const res = await fetch("/api/admin/bulk-gigs/gig-image", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-            body: JSON.stringify({ title: g.title, description: g.description, skill: g.skill }),
-          });
-          const data = await readApiJson<{ mimeType?: string; data?: string }>(res);
-          if (!res.ok || !data.data) throw new Error(data.error ?? `HTTP ${res.status}`);
-          const bytes = Uint8Array.from(atob(data.data), (c) => c.charCodeAt(0));
-          const type = data.mimeType || "image/png";
-          const file = new File([bytes], `ai-${g.id}.${type.split("/")[1] || "png"}`, { type });
-          const photo = { file, url: URL.createObjectURL(file) };
-          made.set(g.id, photo);
-          setAiPhotos((m) => new Map(m).set(g.id, photo));
+          const pick = await libraryApi.pick(g);
+          if (!pick) throw new Error("No photo in the library for this skill yet.");
+          if (pick.made) made++;
+          setAiPhotos((m) => new Map(m).set(g.id, pick));
         } catch (e: any) {
           failed++; lastError = String(e?.message ?? e);
-          // No key on the server: stop asking for the rest.
           if (/GEMINI_API_KEY/.test(lastError)) { queue.length = 0; }
         } finally {
-          setBusy(`Generating image ${++done}/${total}…`);
+          done++;
+          setBusy(label());
         }
       }
     }));
     setAiFailed(failed);
-    if (failed) toast.warning(`${plural(failed, "image")} not made`, `${lastError} Those gigs post without a photo, or press Make images again.`);
+    if (failed) toast.warning(`${plural(failed, "gig")} without a photo`, `${lastError} They post without one, or press Get images again.`);
   };
 
   const addPhotos = (skill: string, files: File[]) => {
@@ -366,7 +361,6 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
 
       setGigs(list);
       setStatus(new Map(list.map((g) => [g.id, { state: "ready" }])));
-      for (const p of aiPhotos.values()) URL.revokeObjectURL(p.url);
       setAiPhotos(new Map()); setAiFailed(0);
       setOpen(new Set());
       setShowAll(new Set());
@@ -448,6 +442,12 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
             const r = await photoApi("POST", `hostId=${encodeURIComponent(g.hostId)}`, await shrunk.get(p.file)!);
             if (r.url && r.path) { urls.push(r.url); uploaded.push(r.path); }
           }
+          // No hand-added photo: the gig's own copy of its library photo.
+          const lib = !photosFor.has(g.id) ? aiPhotos.get(g.id) : undefined;
+          if (lib) {
+            const r = await libraryApi.use(lib.id, g.hostId).catch(() => null);
+            if (r) { urls.push(r.url); uploaded.push(r.path); }
+          }
           const r = await callRow({ row: toRow(g), create: true, resolved: place, generated: true, lockTitle: g.lockTitle, timeZone, batchId, images: urls });
           if (r.ok && r.gigId) {
             posted++; postedIds.push(r.gigId);
@@ -499,7 +499,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
     for (const g of gigs) m.set(g.skill, [...(m.get(g.skill) ?? []), g]);
     return [...m.entries()].sort((a, b) => b[1].length - a[1].length);
   }, [gigs]);
-  const withPhotos = gigs.filter((g) => photosFor.has(g.id)).length;
+  const withPhotos = gigs.filter((g) => hasPhoto(g.id)).length;
   const hostsUsed = new Set(gigs.map((g) => g.hostId)).size;
   const ready = !!found && located.length > 0 && usable.length > 0;
 
@@ -579,8 +579,8 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
               </span>
             )}
             {recommended == null && !count && <span className="wb-note" style={{ flexBasis: "100%" }}>Draw a circle or an area on the map for a recommended number, or type one.</span>}
-            <label title="After Generate, an AI photo is made for each gig from its title and description (Gemini). Costs a few cents per photo.">
-              <input type="checkbox" checked={aiOn} disabled={!!busy} onChange={(e) => setAiOn(e.target.checked)} /> AI photo per gig
+            <label title="After Generate, each gig gets a photo from the image library of its skill. While a skill has few photos, new ones are made with AI (a few cents each) and saved there for later.">
+              <input type="checkbox" checked={aiOn} disabled={!!busy} onChange={(e) => setAiOn(e.target.checked)} /> Photo per gig (image library)
             </label>
             <Button variant={gigs.length ? "secondary" : "primary"} size="sm" icon={gigs.length ? Shuffle : Sparkles} disabled={!ready || !!busy || !count} onClick={generate}>
               {gigs.length ? "Generate again" : "Generate"}
@@ -622,9 +622,9 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
                 <span className="wb-chip">{plural(hostsUsed, "host")}</span>
                 <span className="wb-chip">{plural(groups.length, "skill")}</span>
                 <span className="wb-chip">{withPhotos} with photos</span>
-                {!busy && gigs.some((g) => !photosFor.has(g.id) && status.get(g.id)?.state !== "posted") && (
-                  <button type="button" className="dh-link" onClick={() => makeImages(gigs.filter((g) => !photosFor.has(g.id) && status.get(g.id)?.state !== "posted")).finally(() => setBusy(""))}>
-                    <Sparkles size={12} style={{ verticalAlign: -2 }} /> Make images{aiFailed ? ` (${aiFailed} failed)` : ""}
+                {!busy && gigs.some((g) => !hasPhoto(g.id) && status.get(g.id)?.state !== "posted") && (
+                  <button type="button" className="dh-link" onClick={() => makeImages(gigs.filter((g) => !hasPhoto(g.id) && status.get(g.id)?.state !== "posted")).finally(() => setBusy(""))}>
+                    <Sparkles size={12} style={{ verticalAlign: -2 }} /> Get images{aiFailed ? ` (${aiFailed} without)` : ""}
                   </button>
                 )}
                 {counts.posted > 0 && <span className="wb-chip" style={{ color: "var(--green)" }}><CheckCircle size={12} /> {counts.posted} posted</span>}
@@ -680,7 +680,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
                                       {g.capped && <div className="bg-sub" style={{ color: "var(--amber, #d97706)" }} title="Lowered to fit the host's unverified limit">Unverified limit</div>}</td>
                                     <td style={{ whiteSpace: "nowrap" }}>{when(g.scheduledAt)}<div className="bg-sub">~{g.hours}h</div></td>
                                     <td style={{ maxWidth: 200 }}>{g.address}</td>
-                                    <td>{photosFor.get(g.id)?.[0] ? <img src={photosFor.get(g.id)![0].url} alt="" style={{ width: 44, height: 44, objectFit: "cover", borderRadius: 6, display: "block" }} /> : <span className="bg-sub">—</span>}</td>
+                                    <td>{thumbOf(g.id) ? <img src={thumbOf(g.id)} alt="" title={aiPhotos.get(g.id)?.made ? "New photo (saved in the library)" : aiPhotos.has(g.id) ? "From the image library" : "Added by hand"} style={{ width: 44, height: 44, objectFit: "cover", borderRadius: 6, display: "block" }} /> : <span className="bg-sub">—</span>}</td>
                                     <td style={{ minWidth: 150 }}>
                                       {st?.state === "ready" && <span className="wb-muted">Ready</span>}
                                       {st?.state === "posting" && <span className="wb-muted"><Loader2 size={13} className="wb-spin" /> Posting</span>}

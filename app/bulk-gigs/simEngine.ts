@@ -202,6 +202,23 @@ export async function prepare(sim: Simulation, live: SimGig[]): Promise<number> 
   return have.length + more.length;
 }
 
+/**
+ * New AI photos one step may make (each ~10 s): the rest of the step's gigs
+ * take a library photo, or post without one, so a step stays within the
+ * runner's time.
+ */
+const SIM_NEW_IMAGES_PER_STEP = 3;
+
+/** A photo for a new simulation gig from the image library (see image-library/route.ts), copied for its host. */
+async function libraryPhoto(g: GenGig, mayMake: boolean): Promise<string | null> {
+  const city = [g.place?.city, g.place?.province ?? g.place?.region, g.place?.countryCode].filter(Boolean).join(", ");
+  const r = await send("/api/admin/bulk-gigs/image-library", { action: "pick", skill: g.skill, title: g.title, description: g.description, city, generate: mayMake });
+  const id = r.ok ? r.data?.item?.id : null;
+  if (!id) return null;
+  const u = await send("/api/admin/bulk-gigs/image-library", { action: "use", id, hostId: g.hostId });
+  return u.ok && u.data?.url ? String(u.data.url) : null;
+}
+
 /** Posts `n` new gigs for the simulation's hosts inside its area. Returns the new gig IDs. */
 export async function addGigs(sim: Simulation, live: SimGig[], n: number): Promise<string[]> {
   if (!sim.hostIds.length) throw new Error("This simulation has no hosts.");
@@ -229,6 +246,7 @@ export async function addGigs(sim: Simulation, live: SimGig[], n: number): Promi
   // Several at once, but never two for the same host at the same time (like Generate gigs).
   const queue = list.map((g, i) => ({ g, p: spots[i] }));
   const hostBusy = new Set<string>();
+  let newImages = 0;
   await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
     while (queue.length) {
       const i = queue.findIndex((x) => !hostBusy.has(x.g.hostId));
@@ -237,7 +255,11 @@ export async function addGigs(sim: Simulation, live: SimGig[], n: number): Promi
       hostBusy.add(g.hostId);
       try {
         Object.assign(g, { address: p.address, lat: p.lat, lng: p.lng, place: p.place });
-        const res = await postRow({ row: toRow(g), create: true, resolved: { lat: p.lat, lng: p.lng, address: p.address, place: p.place }, generated: true, lockTitle: g.lockTitle, timeZone, batchId });
+        // Its photo from the image library (a new one made only while this step may).
+        const mayMake = newImages < SIM_NEW_IMAGES_PER_STEP;
+        if (mayMake) newImages++;
+        const photo = await libraryPhoto(g, mayMake).catch(() => null);
+        const res = await postRow({ row: toRow(g), create: true, resolved: { lat: p.lat, lng: p.lng, address: p.address, place: p.place }, generated: true, lockTitle: g.lockTitle, timeZone, batchId, images: photo ? [photo] : [] });
         if (res.ok && res.gigId) made.push(res.gigId);
       } finally { hostBusy.delete(g.hostId); }
     }
