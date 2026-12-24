@@ -22,6 +22,7 @@ import { POST as bulkPost } from "@/app/api/admin/bulk-gigs/route";
 import { POST as hostGigsPost } from "@/app/api/admin/bulk-gigs/host-gigs/route";
 import { POST as placesPost } from "@/app/api/admin/bulk-gigs/places/route";
 import { POST as simsPost } from "@/app/api/admin/bulk-gigs/simulations/route";
+import { POST as libraryPost } from "@/app/api/admin/bulk-gigs/image-library/route";
 import { isRunnerKey, markRunnerUsed, systemSecret } from "../system";
 import { isDue, nextStepAt } from "@/app/bulk-gigs/simTiming";
 import { cleanExpiredHirePosts } from "../../hire-posts/cleanup";
@@ -39,6 +40,7 @@ const ROUTES: Record<string, (req: NextRequest) => Promise<Response | undefined>
   "/api/admin/bulk-gigs/host-gigs": hostGigsPost,
   "/api/admin/bulk-gigs/places": placesPost,
   "/api/admin/bulk-gigs/simulations": simsPost,
+  "/api/admin/bulk-gigs/image-library": libraryPost,
 };
 
 setSimServer({

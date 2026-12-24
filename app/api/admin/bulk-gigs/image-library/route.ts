@@ -1,0 +1,236 @@
+// Gig image library: AI-made and uploaded photos, kept per GSIN skill, that
+// generated gigs (Generate panel and gig simulations) take their photo from.
+//
+// Rules (pick):
+//   - A skill with fewer than MIN_IMAGES photos: a NEW photo is made (Gemini,
+//     from the gig's title and description) and saved in the library.
+//   - From MIN_IMAGES on: a random library photo not used yet in the gig's
+//     city. Every photo of the skill already used there: a new one is made,
+//     up to MAX_IMAGES per skill; past that a photo may repeat in a city.
+//   - A photo may repeat, but only in different cities.
+//   - Nothing is thrown away: every photo made is saved in the library.
+//   - The library keeps the original; a gig gets its own COPY in the host's
+//     gig_images folder (the gig create route only takes those, and deleting
+//     a gig's photo never touches the library or other gigs).
+//
+//   POST JSON { action: "list" }                         → { skills: [{ skill, count, ai, uploaded }] }
+//   POST JSON { action: "items", skill }                 → { items: [...] }
+//   POST JSON { action: "pick", skill, city, title, description, generate? }
+//                                                        → { item: { id, url } | null, made: boolean }
+//   POST JSON { action: "use", id, hostId }              → { url, path } (copy for one gig)
+//   POST JSON { action: "delete", id }                   → { ok } (gigs keep their copies)
+//   POST ?action=upload&skill=…  body: image bytes        → { item }
+//
+// Admin (bulk-gigs permission) or the simulation runner (System).
+
+import { NextRequest, NextResponse } from "next/server";
+import { randomUUID } from "node:crypto";
+import sharp from "sharp";
+import { FieldValue } from "firebase-admin/firestore";
+import { adminAuth, adminDb, adminStorage } from "@/lib/firebase-admin";
+import { skillsByName } from "@/lib/bulkGigs.server";
+import { SYSTEM_ACTOR, isSystemCall } from "@/app/api/admin/bulk-gigs/simulations/system";
+
+export const maxDuration = 60;
+
+const MIN_IMAGES = 100;
+const MAX_IMAGES = 200;
+const COL = "gig_image_library";
+const MODEL = process.env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image";
+const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const MAX_UPLOAD = 8 * 1024 * 1024;
+
+export interface LibraryItem { id: string; skill: string; url: string; source: "ai" | "upload"; cities: string[]; uses: number; title?: string; createdAt: number | null }
+
+async function authorize(req: NextRequest): Promise<{ uid: string } | { error: NextResponse }> {
+  if (isSystemCall(req)) return { uid: SYSTEM_ACTOR.uid };
+  const authHeader = req.headers.get("Authorization");
+  if (!authHeader?.startsWith("Bearer ")) return { error: NextResponse.json({ error: "Unauthenticated" }, { status: 401 }) };
+  const decoded = await adminAuth.verifyIdToken(authHeader.split("Bearer ")[1]).catch(() => null);
+  if (!decoded) return { error: NextResponse.json({ error: "Unauthenticated" }, { status: 401 }) };
+  const admin = (await adminDb.doc(`admins/${decoded.uid}`).get()).data();
+  const allowed =
+    admin && admin.isActive !== false && admin.isPending !== true &&
+    (admin.role === "super_admin" || (Array.isArray(admin.permissions) && admin.permissions.includes("bulk-gigs")));
+  if (!allowed) return { error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
+  return { uid: decoded.uid };
+}
+
+const clip = (v: unknown, n: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+/** One key per skill however it's typed: "Dishwashing " = "dishwashing". */
+const skillKey = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+const folderOf = (s: string) => skillKey(s).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "skill";
+/** The city a photo was used in (city, province/state, country), lower case. */
+const cityKey = (c: unknown) => clip(c, 160).toLowerCase();
+
+const toItem = (id: string, d: any): LibraryItem => ({
+  id, skill: String(d.skill ?? ""), url: String(d.url ?? ""), source: d.source === "upload" ? "upload" : "ai",
+  cities: Array.isArray(d.cities) ? d.cities : [], uses: Number(d.uses ?? 0), title: d.title || undefined,
+  createdAt: d.createdAt?.toMillis?.() ?? null,
+});
+
+/** Saves an image (shrunk to a 1024 px JPEG) in the library. */
+async function saveItem(skill: string, bytes: Buffer, source: "ai" | "upload", extra: { title?: string; cities?: string[]; by: string }): Promise<LibraryItem> {
+  const jpg = await sharp(bytes).rotate().resize(1024, 1024, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
+  const ref = adminDb.collection(COL).doc();
+  const path = `gig_image_library/${folderOf(skill)}/${ref.id}.jpg`;
+  const token = randomUUID();
+  const bucket = adminStorage.bucket();
+  await bucket.file(path).save(jpg, { resumable: false, metadata: { contentType: "image/jpeg", metadata: { firebaseStorageDownloadTokens: token, uploadedBy: extra.by } } });
+  const url = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
+  const data = { skill, skillKey: skillKey(skill), url, path, source, cities: extra.cities ?? [], uses: extra.cities?.length ? 1 : 0, ...(extra.title ? { title: extra.title } : {}), createdBy: extra.by, createdAt: FieldValue.serverTimestamp() };
+  await ref.set(data);
+  return toItem(ref.id, { ...data, createdAt: null });
+}
+
+/** A new photo from Gemini for this job. */
+async function makeImage(skill: string, title: string, description: string): Promise<Buffer> {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw new Error("AI photos are off: GEMINI_API_KEY is not set on the server.");
+  const prompt = [
+    "A realistic, natural-looking photo for a gig / job listing in a marketplace app.",
+    `Job: ${title}.`,
+    description && `Details: ${description}`,
+    skill && `Kind of work: ${skill}.`,
+    "Show the work being done or the place/things involved, like a real phone photo taken on the job.",
+    "No text, no captions, no logos, no watermarks, no brand names. Square framing.",
+  ].filter(Boolean).join("\n");
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseModalities: ["IMAGE"] } }),
+  });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`The image model refused: ${String(data?.error?.message ?? `HTTP ${res.status}`).slice(0, 200)}`);
+  const part = (data?.candidates?.[0]?.content?.parts ?? []).find((p: any) => p?.inlineData?.data);
+  if (!part) throw new Error("The image model gave no picture for this gig.");
+  return Buffer.from(part.inlineData.data, "base64");
+}
+
+/** Marks a library photo as used in a city, unless another gig took it there first. */
+async function claim(id: string, city: string, allowRepeat: boolean): Promise<boolean> {
+  return adminDb.runTransaction(async (tx) => {
+    const ref = adminDb.collection(COL).doc(id);
+    const cur = await tx.get(ref);
+    if (!cur.exists) return false;
+    const cities: string[] = cur.data()!.cities ?? [];
+    if (city && cities.includes(city) && !allowRepeat) return false;
+    tx.update(ref, { ...(city && !cities.includes(city) ? { cities: FieldValue.arrayUnion(city) } : {}), uses: FieldValue.increment(1) });
+    return true;
+  });
+}
+
+const shuffle = <T,>(a: T[]) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+async function pick(body: any, by: string) {
+  const skill = clip(body?.skill, 80);
+  const title = clip(body?.title, 200);
+  const description = clip(body?.description, 600);
+  const city = cityKey(body?.city);
+  const mayMake = body?.generate !== false;
+  if (!skill) return NextResponse.json({ error: "No skill." }, { status: 400 });
+  const snap = await adminDb.collection(COL).where("skillKey", "==", skillKey(skill)).get();
+  const all = snap.docs.map((d) => toItem(d.id, d.data()));
+  const unusedHere = shuffle(all.filter((x) => !city || !x.cities.includes(city)));
+
+  const make = async () => {
+    const item = await saveItem(skill, await makeImage(skill, title, description), "ai", { title, cities: city ? [city] : [], by });
+    return NextResponse.json({ item: { id: item.id, url: item.url }, made: true });
+  };
+  const reuse = async (list: LibraryItem[], allowRepeat: boolean) => {
+    for (const x of list) if (await claim(x.id, city, allowRepeat)) return NextResponse.json({ item: { id: x.id, url: x.url }, made: false });
+    return null;
+  };
+
+  // Still filling the library: make a new one (each saved for later).
+  if (all.length < MIN_IMAGES && mayMake) {
+    try { return await make(); } catch (e: any) {
+      // Can't make one now: a library photo still does, if there's one free here.
+      const r = await reuse(unusedHere, false);
+      if (r) return r;
+      return NextResponse.json({ item: null, made: false, error: String(e?.message ?? e) });
+    }
+  }
+  const r = await reuse(unusedHere, false);
+  if (r) return r;
+  // Every photo already used in this city: a new one (up to MAX_IMAGES), else a repeat.
+  if (all.length < MAX_IMAGES && mayMake) {
+    try { return await make(); } catch (e: any) { if (!all.length) return NextResponse.json({ item: null, made: false, error: String(e?.message ?? e) }); }
+  }
+  const repeat = await reuse([...all].sort((a, b) => a.uses - b.uses).slice(0, 10), true);
+  return repeat ?? NextResponse.json({ item: null, made: false });
+}
+
+/** Copies a library photo into the host's gig_images folder for one gig. */
+async function use(body: any) {
+  const id = String(body?.id ?? ""), hostId = String(body?.hostId ?? "");
+  if (!ID_RE.test(id) || !ID_RE.test(hostId)) return NextResponse.json({ error: "Missing photo or host." }, { status: 400 });
+  const d = (await adminDb.collection(COL).doc(id).get()).data();
+  if (!d?.path) return NextResponse.json({ error: "That library photo is gone." }, { status: 404 });
+  const bucket = adminStorage.bucket();
+  // "bulk_" so the photo route can delete it if the gig then can't be created.
+  const path = `gig_images/${hostId}/bulk_lib_${Date.now()}_${randomUUID().slice(0, 8)}.jpg`;
+  const token = randomUUID();
+  await bucket.file(d.path).copy(bucket.file(path));
+  await bucket.file(path).setMetadata({ contentType: "image/jpeg", metadata: { firebaseStorageDownloadTokens: token, fromLibrary: id } });
+  const url = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
+  return NextResponse.json({ url, path });
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const auth = await authorize(req);
+    if ("error" in auth) return auth.error;
+    const by = auth.uid === SYSTEM_ACTOR.uid ? "system" : `admin:${auth.uid}`;
+
+    // Upload: raw image bytes.
+    if (req.nextUrl.searchParams.get("action") === "upload") {
+      if (by === "system") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      const skill = clip(req.nextUrl.searchParams.get("skill"), 80);
+      if (!skill) return NextResponse.json({ error: "Choose a skill." }, { status: 400 });
+      const type = (req.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
+      if (!/^image\/(jpeg|png|webp)$/.test(type)) return NextResponse.json({ error: "Photos must be JPG, PNG or WebP." }, { status: 400 });
+      const bytes = Buffer.from(await req.arrayBuffer());
+      if (!bytes.length || bytes.length > MAX_UPLOAD) return NextResponse.json({ error: "Photo is empty or larger than 8 MB." }, { status: 400 });
+      const item = await saveItem(skill, bytes, "upload", { by });
+      return NextResponse.json({ item });
+    }
+
+    const body = await req.json().catch(() => ({}));
+    switch (body?.action) {
+      case "list": {
+        const [snap, names] = await Promise.all([adminDb.collection(COL).select("skill", "skillKey", "source").get(), skillsByName()]);
+        const by = new Map<string, { skill: string; count: number; ai: number; uploaded: number }>();
+        for (const n of names.values()) by.set(skillKey(n), { skill: n, count: 0, ai: 0, uploaded: 0 });
+        for (const d of snap.docs) {
+          const x = d.data(); const k = x.skillKey ?? skillKey(String(x.skill ?? ""));
+          const s = by.get(k) ?? { skill: String(x.skill ?? k), count: 0, ai: 0, uploaded: 0 };
+          s.count++; if (x.source === "upload") s.uploaded++; else s.ai++;
+          by.set(k, s);
+        }
+        return NextResponse.json({ skills: [...by.values()].sort((a, b) => b.count - a.count || a.skill.localeCompare(b.skill)), min: MIN_IMAGES, max: MAX_IMAGES });
+      }
+      case "items": {
+        const skill = clip(body?.skill, 80);
+        const snap = await adminDb.collection(COL).where("skillKey", "==", skillKey(skill)).get();
+        const items = snap.docs.map((d) => toItem(d.id, d.data())).sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+        return NextResponse.json({ items });
+      }
+      case "pick": return await pick(body, by);
+      case "use": return await use(body);
+      case "delete": {
+        if (by === "system") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        const id = String(body?.id ?? "");
+        if (!ID_RE.test(id)) return NextResponse.json({ error: "Missing photo." }, { status: 400 });
+        const ref = adminDb.collection(COL).doc(id);
+        const d = (await ref.get()).data();
+        if (d?.path) await adminStorage.bucket().file(d.path).delete({ ignoreNotFound: true });
+        await ref.delete();
+        return NextResponse.json({ ok: true });
+      }
+      default: return NextResponse.json({ error: "Unknown action." }, { status: 400 });
+    }
+  } catch (err: any) {
+    return NextResponse.json({ error: err?.message ?? "Image library failed." }, { status: 500 });
+  }
+}

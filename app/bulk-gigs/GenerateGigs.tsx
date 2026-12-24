@@ -29,10 +29,13 @@ import { HAS_GOOGLE_KEY, osmAddressesAt, osmAreaBounds, osmStreetPlaces } from "
 import { crowdOf, crowdedPoints, freeOf, onStreets } from "./crowd";
 import { middleOf, weatherAt, weatherFor } from "./weather";
 import { simZone, toZone } from "./simEngine";
+import { libraryApi, type LibPick } from "./libraryApi";
 
 const MAX_GEN = 1000;
 /** Gigs posted at the same time (never two for one host at once). */
 const PARALLEL = 6;
+/** AI photos made at the same time (one per gig, after Generate). */
+const IMAGE_PARALLEL = 4;
 /** The map lookup allows about one request per second. */
 const LOOKUP_SPACING_MS = 1100;
 /** Generated gigs are at least this far apart. */
@@ -144,6 +147,10 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
 
   const [status, setStatus] = useState<Map<string, St>>(new Map());
   const [photos, setPhotos] = useState<Map<string, Photo[]>>(new Map());
+  // One library photo per gig (image library: reused per skill, or made new from the title and description), right after Generate.
+  const [aiPhotos, setAiPhotos] = useState<Map<string, LibPick>>(new Map());
+  const [aiOn, setAiOn] = useState(true);
+  const [aiFailed, setAiFailed] = useState(0);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [showAll, setShowAll] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState("");
@@ -180,6 +187,44 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
     }
     return out;
   }, [gigs, photos]);
+  /** The photo a gig shows: a hand-added one wins, else its library photo. */
+  const thumbOf = (id: string) => photosFor.get(id)?.[0]?.url ?? aiPhotos.get(id)?.url;
+  const hasPhoto = (id: string) => photosFor.has(id) || aiPhotos.has(id);
+
+  // ── Library photos: one per gig ──────────────────────────────────────────
+  // Each gig takes a photo from the image library of its skill: new ones are
+  // made (and saved there) while the library is small or every photo was used
+  // in that city already; otherwise a library photo not used in that city.
+  // "Images 3/100…" before posting; Stop keeps what's done.
+  const makeImages = async (list: GenGig[], fresh = false) => {
+    const todo = (fresh ? list : list.filter((g) => !aiPhotos.has(g.id))).filter((g) => !photosFor.has(g.id));
+    if (!todo.length) return;
+    stopRef.current = false;
+    let done = 0, failed = 0, made = 0, lastError = "";
+    const total = todo.length;
+    const queue = [...todo];
+    const label = () => `Images ${done}/${total}… (${made} new, ${done - made - failed} from the library)`;
+    setBusy(label());
+    await Promise.all(Array.from({ length: Math.min(IMAGE_PARALLEL, queue.length) }, async () => {
+      while (queue.length && !stopRef.current) {
+        const g = queue.shift()!;
+        try {
+          const pick = await libraryApi.pick(g);
+          if (!pick) throw new Error("No photo in the library for this skill yet.");
+          if (pick.made) made++;
+          setAiPhotos((m) => new Map(m).set(g.id, pick));
+        } catch (e: any) {
+          failed++; lastError = String(e?.message ?? e);
+          if (/GEMINI_API_KEY/.test(lastError)) { queue.length = 0; }
+        } finally {
+          done++;
+          setBusy(label());
+        }
+      }
+    }));
+    setAiFailed(failed);
+    if (failed) toast.warning(`${plural(failed, "gig")} without a photo`, `${lastError} They post without one, or press Get images again.`);
+  };
 
   const addPhotos = (skill: string, files: File[]) => {
     const imgs = files.filter((f) => /^image\/(jpeg|png|webp|gif)$/.test(f.type));
@@ -316,8 +361,11 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
 
       setGigs(list);
       setStatus(new Map(list.map((g) => [g.id, { state: "ready" }])));
+      setAiPhotos(new Map()); setAiFailed(0);
       setOpen(new Set());
       setShowAll(new Set());
+      // Then one AI photo per gig, before posting.
+      if (aiOn && list.length && !stopRef.current) await makeImages(list, true);
       if (made < (count ?? 0)) toast.warning(`Only ${plural(made, "gig")} made`, `Each host gets a title only once (no duplicates), and the chosen hosts ran out of titles. Choose more hosts in ${COUNTRIES[country]} for more gigs.`);
     } catch (e: any) {
       // Put the previous batch's pins back.
@@ -394,6 +442,12 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
             const r = await photoApi("POST", `hostId=${encodeURIComponent(g.hostId)}`, await shrunk.get(p.file)!);
             if (r.url && r.path) { urls.push(r.url); uploaded.push(r.path); }
           }
+          // No hand-added photo: the gig's own copy of its library photo.
+          const lib = !photosFor.has(g.id) ? aiPhotos.get(g.id) : undefined;
+          if (lib) {
+            const r = await libraryApi.use(lib.id, g.hostId).catch(() => null);
+            if (r) { urls.push(r.url); uploaded.push(r.path); }
+          }
           const r = await callRow({ row: toRow(g), create: true, resolved: place, generated: true, lockTitle: g.lockTitle, timeZone, batchId, images: urls });
           if (r.ok && r.gigId) {
             posted++; postedIds.push(r.gigId);
@@ -445,7 +499,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
     for (const g of gigs) m.set(g.skill, [...(m.get(g.skill) ?? []), g]);
     return [...m.entries()].sort((a, b) => b[1].length - a[1].length);
   }, [gigs]);
-  const withPhotos = gigs.filter((g) => photosFor.has(g.id)).length;
+  const withPhotos = gigs.filter((g) => hasPhoto(g.id)).length;
   const hostsUsed = new Set(gigs.map((g) => g.hostId)).size;
   const ready = !!found && located.length > 0 && usable.length > 0;
 
@@ -525,6 +579,9 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
               </span>
             )}
             {recommended == null && !count && <span className="wb-note" style={{ flexBasis: "100%" }}>Draw a circle or an area on the map for a recommended number, or type one.</span>}
+            <label title="After Generate, each gig gets a photo from the image library of its skill. While a skill has few photos, new ones are made with AI (a few cents each) and saved there for later.">
+              <input type="checkbox" checked={aiOn} disabled={!!busy} onChange={(e) => setAiOn(e.target.checked)} /> Photo per gig (image library)
+            </label>
             <Button variant={gigs.length ? "secondary" : "primary"} size="sm" icon={gigs.length ? Shuffle : Sparkles} disabled={!ready || !!busy || !count} onClick={generate}>
               {gigs.length ? "Generate again" : "Generate"}
             </Button>
@@ -565,6 +622,11 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
                 <span className="wb-chip">{plural(hostsUsed, "host")}</span>
                 <span className="wb-chip">{plural(groups.length, "skill")}</span>
                 <span className="wb-chip">{withPhotos} with photos</span>
+                {!busy && gigs.some((g) => !hasPhoto(g.id) && status.get(g.id)?.state !== "posted") && (
+                  <button type="button" className="dh-link" onClick={() => makeImages(gigs.filter((g) => !hasPhoto(g.id) && status.get(g.id)?.state !== "posted")).finally(() => setBusy(""))}>
+                    <Sparkles size={12} style={{ verticalAlign: -2 }} /> Get images{aiFailed ? ` (${aiFailed} without)` : ""}
+                  </button>
+                )}
                 {counts.posted > 0 && <span className="wb-chip" style={{ color: "var(--green)" }}><CheckCircle size={12} /> {counts.posted} posted</span>}
                 {counts.duplicate > 0 && <span className="wb-chip chg">{counts.duplicate} already posted</span>}
                 {counts.failed > 0 && <span className="wb-chip err"><AlertTriangle size={12} /> {counts.failed} failed</span>}
@@ -618,7 +680,7 @@ export default function GenerateGigs({ found, skills }: { found: HostGigsResult 
                                       {g.capped && <div className="bg-sub" style={{ color: "var(--amber, #d97706)" }} title="Lowered to fit the host's unverified limit">Unverified limit</div>}</td>
                                     <td style={{ whiteSpace: "nowrap" }}>{when(g.scheduledAt)}<div className="bg-sub">~{g.hours}h</div></td>
                                     <td style={{ maxWidth: 200 }}>{g.address}</td>
-                                    <td>{photosFor.get(g.id)?.length ?? <span className="bg-sub">—</span>}</td>
+                                    <td>{thumbOf(g.id) ? <img src={thumbOf(g.id)} alt="" title={aiPhotos.get(g.id)?.made ? "New photo (saved in the library)" : aiPhotos.has(g.id) ? "From the image library" : "Added by hand"} style={{ width: 44, height: 44, objectFit: "cover", borderRadius: 6, display: "block" }} /> : <span className="bg-sub">—</span>}</td>
                                     <td style={{ minWidth: 150 }}>
                                       {st?.state === "ready" && <span className="wb-muted">Ready</span>}
                                       {st?.state === "posting" && <span className="wb-muted"><Loader2 size={13} className="wb-spin" /> Posting</span>}
