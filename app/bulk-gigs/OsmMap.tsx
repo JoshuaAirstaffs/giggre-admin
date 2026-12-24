@@ -40,6 +40,8 @@ interface Props {
   onPickHire?: (postId: string) => void;
   userColor: string;
   focus: string | null;
+  /** An area to bring into view (a card just opened); n changes each time. */
+  fit?: { area: LatLng[]; n: number } | null;
   onPick: (id: string) => void;
   /** A gig being moved: a draggable pin; `onMoved` gets where it was dropped. */
   moving: { id: string; lat: number; lng: number } | null;
@@ -47,7 +49,7 @@ interface Props {
   moveColor: string;
 }
 
-export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, simAreas, skipAreas, onPickArea, areaColor, users, userColor, hirePins, onPickHire, focus, onPick, moving, onMoved, moveColor }: Props) {
+export default function OsmMap({ view, jump, fit, drawing, mode, draft, onAddPoint, circle, onCircle, area, setArea, pins, simAreas, skipAreas, onPickArea, areaColor, users, userColor, hirePins, onPickHire, focus, onPick, moving, onMoved, moveColor }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [L, setL] = useState<any>(null);
   const [error, setError] = useState("");
@@ -96,6 +98,12 @@ export default function OsmMap({ view, jump, drawing, mode, draft, onAddPoint, c
     }).catch((e) => setError(e.message));
     return () => { gone = true; mapRef.current?.remove(); mapRef.current = null; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A card opened: show its whole area.
+  useEffect(() => {
+    if (!L || !fit || fit.area.length < 3) return;
+    mapRef.current?.fitBounds(fit.area.map((p) => [p.lat, p.lng]), { paddingTopLeft: [40, 40], paddingBottomRight: [40 + panelCover(), 40] });
+  }, [L, fit?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Country changes move the map.
   useEffect(() => { if (jump) mapRef.current?.setView([view.center.lat, view.center.lng], view.zoom); }, [L, jump]); // eslint-disable-line react-hooks/exhaustive-deps

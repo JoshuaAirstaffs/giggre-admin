@@ -40,6 +40,18 @@ function FocusView({ pin }: { pin: MapPin | null }) {
   return null;
 }
 
+/** Shows a whole area (a simulation or Post to Hire card just opened). */
+function FitArea({ fit }: { fit: { area: LatLng[]; n: number } | null }) {
+  const map = useMap();
+  useEffect(() => {
+    if (!map || !fit || fit.area.length < 3) return;
+    const b = new google.maps.LatLngBounds();
+    for (const p of fit.area) b.extend(p);
+    map.fitBounds(b, { top: 40, bottom: 40, left: 40, right: 40 + panelCover() });
+  }, [map, fit?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
 /** Moves the map when the country changes. */
 function CountryView({ jump }: { jump: { country: GenCountry; n: number } }) {
   const map = useMap();
@@ -237,6 +249,12 @@ export default function BulkMap() {
   const [mode, setMode] = useState<DrawMode>("circle");
   const [circle, setCircle] = useState<CircleDraft | null>(null);
   const [locked, setLocked] = useState(false);
+  // Opening a simulation or Post to Hire card brings its area (and pins) into view, wherever the map is.
+  const [fit, setFit] = useState<{ area: LatLng[]; n: number } | null>(null);
+  const openCard = ctx?.activeSimId ?? ctx?.hireCardOpen ?? null;
+  useEffect(() => {
+    if (openCard && ctx?.area && ctx.area.length >= 3) setFit((f) => ({ area: ctx.area!, n: (f?.n ?? 0) + 1 }));
+  }, [openCard]); // eslint-disable-line react-hooks/exhaustive-deps
   // Online app users (read-only, off by default).
   const [showUsers, setShowUsers] = useState(false);
   const online = useOnlineUsers(showUsers);
@@ -490,6 +508,7 @@ export default function BulkMap() {
           >
             <CountryView jump={jump} />
             <FocusView pin={pins.find((p) => p.id === ctx.focus) ?? null} />
+            <FitArea fit={fit} />
             <SimAreasLayer areas={savedAreas} skip={[ctx.activeSimId, ctx.hireCardOpen]} drawing={drawing} onPick={pickArea} />
             <AreaLayer drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} color={areaColor} />
             {online.users.map((u) => (
@@ -529,7 +548,7 @@ export default function BulkMap() {
         </APIProvider>
       ) : (
         // No Google key (local testing): OpenStreetMap instead, same tools.
-        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={shownPins} moving={ctx.moving} onMoved={(p) => ctx.moving && ctx.setMoving({ ...ctx.moving, ...p })} moveColor={MOVE_COLOR} simAreas={savedAreas} skipAreas={[ctx.activeSimId, ctx.hireCardOpen]} onPickArea={pickArea} areaColor={areaColor} users={online.users} userColor={USER_COLOR} hirePins={hirePins} onPickHire={(id) => ctx?.setOpenHirePost(id)} focus={ctx.focus} onPick={(id) => { const p = pins.find((x) => x.id === id); if (p) pickPin(p); }} />
+        <OsmMap view={VIEW[jump.country]} jump={jump.n} fit={fit} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={shownPins} moving={ctx.moving} onMoved={(p) => ctx.moving && ctx.setMoving({ ...ctx.moving, ...p })} moveColor={MOVE_COLOR} simAreas={savedAreas} skipAreas={[ctx.activeSimId, ctx.hireCardOpen]} onPickArea={pickArea} areaColor={areaColor} users={online.users} userColor={USER_COLOR} hirePins={hirePins} onPickHire={(id) => ctx?.setOpenHirePost(id)} focus={ctx.focus} onPick={(id) => { const p = pins.find((x) => x.id === id); if (p) pickPin(p); }} />
       )}
 
       {slot ? createPortal(tools, slot) : tools}
