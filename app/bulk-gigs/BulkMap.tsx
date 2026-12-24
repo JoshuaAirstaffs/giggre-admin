@@ -325,8 +325,10 @@ export default function BulkMap() {
   const near = (a: LatLng[], b: LatLng[]) => a.length === b.length && a.every((p, i) => Math.abs(p.lat - b[i].lat) < 1e-6 && Math.abs(p.lng - b[i].lng) < 1e-6);
   const areaNowLock = ctx?.area ?? null;
   const areaPosted = !!areaNowLock && savedAreas.some((s) => near(s.area, areaNowLock));
-  const lockOn = locked && !!areaNowLock && !areaPosted && !ctx?.activeSimId && !ctx?.hireCardOpen;
-  useEffect(() => { if (locked && (!areaNowLock || areaPosted || ctx?.activeSimId || ctx?.hireCardOpen)) setLocked(false); }, [locked, areaNowLock, areaPosted, ctx?.activeSimId, ctx?.hireCardOpen]);
+  // Even with a card open: a new area stays locked until it's posted, used for the card (Use the new area) or cleared.
+  // Opening a card puts that card's saved area on the map, which unlocks by itself.
+  const lockOn = locked && !!areaNowLock && !areaPosted;
+  useEffect(() => { if (locked && (!areaNowLock || areaPosted)) setLocked(false); }, [locked, areaNowLock, areaPosted]);
   if (!ctx) return null;
   const { country, setCountry, area, setArea } = ctx;
 
