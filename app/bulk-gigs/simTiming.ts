@@ -1,3 +1,5 @@
+import tzlookup from "@photostructure/tz-lookup";
+
 // When a gig simulation makes its next small step: shared by the page, the
 // simulations route (claim) and the 24/7 runner (tick). No React, no Firebase.
 //
@@ -17,14 +19,30 @@ export const EARLY_MS = 5_000;
 
 /**
  * Night pause, a setting of US simulations (on by default for US, 10 pm to
- * 6 am): no gigs go, come or expire from nightStart to nightEnd o'clock US
- * Central time (America/Chicago, same zone as its gig times; daylight saving
- * included). It carries on by itself every morning.
+ * 6 am): no gigs go, come or expire from nightStart to nightEnd o'clock in the
+ * area's OWN local time (New York = Eastern, Los Angeles = Pacific, Phoenix,
+ * Alaska, Hawaii…; daylight saving included). It carries on by itself every morning.
  */
 export const NIGHT_START_H = 22;
 export const NIGHT_END_H = 6;
-const NIGHT_ZONE = "America/Chicago";
+const FALLBACK_ZONE = "America/Chicago";
 type NightSettings = { nightPause?: boolean; nightStart?: number; nightEnd?: number };
+type Area = { lat: number; lng: number }[];
+
+const zoneCache = new Map<string, string>();
+/** The time zone where the simulation's area is (its middle), e.g. America/New_York. */
+export const zoneOfArea = (area?: Area | null) => {
+  if (!area?.length) return FALLBACK_ZONE;
+  const lat = area.reduce((t, p) => t + p.lat, 0) / area.length, lng = area.reduce((t, p) => t + p.lng, 0) / area.length;
+  const key = `${lat.toFixed(3)},${lng.toFixed(3)}`;
+  let z = zoneCache.get(key);
+  if (!z) { try { z = tzlookup(lat, lng); } catch { z = FALLBACK_ZONE; } zoneCache.set(key, z); }
+  return z;
+};
+
+/** "EST", "PDT", "HST" for the area right now. */
+export const zoneLabel = (area?: Area | null, now = Date.now()) =>
+  new Intl.DateTimeFormat("en-US", { timeZone: zoneOfArea(area), timeZoneName: "short" }).formatToParts(new Date(now)).find((p) => p.type === "timeZoneName")?.value ?? "";
 
 /** The night pause as set (unset = on, 22 → 6), or null when off / not US. */
 export const nightOf = (sim: { country?: string; settings?: NightSettings }) => {
@@ -40,15 +58,15 @@ const hourIn = (zone: string, ms: number) =>
   Number(new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", hour: "2-digit" }).format(new Date(ms))) % 24;
 
 /** Whether this simulation is in its night pause right now. */
-export const isNight = (sim: { country?: string; settings?: NightSettings }, now = Date.now()) => {
+export const isNight = (sim: { country?: string; settings?: NightSettings; area?: Area | null }, now = Date.now()) => {
   const n = nightOf(sim);
   if (!n) return false;
-  const h = hourIn(NIGHT_ZONE, now);
+  const h = hourIn(zoneOfArea(sim.area), now);
   return n.start < n.end ? h >= n.start && h < n.end : h >= n.start || h < n.end;
 };
 
 /** Whether a running simulation's next step is due (never in its night pause). */
-export const isDue = (sim: { running: boolean; lastTickAt: number | null; settings: StepSettings & NightSettings; country?: string }, now = Date.now()) =>
+export const isDue = (sim: { running: boolean; lastTickAt: number | null; settings: StepSettings & NightSettings; country?: string; area?: Area | null }, now = Date.now()) =>
   sim.running && !isNight(sim, now) && (!sim.lastTickAt || now - sim.lastTickAt >= stepMsOf(sim.settings) - EARLY_MS);
 
 /** When the next step is due (ms), for sorting and the card. */

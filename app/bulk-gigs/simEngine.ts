@@ -282,7 +282,7 @@ function newCycle(sim: Simulation, count: number, startedAt: number): SimCycle {
 export async function tick(sim: Simulation, opts: { force?: boolean } = {}): Promise<string | null> {
   // Take the simulation for this step first (unless the admin pressed Step):
   // if the page and the server runner both see it due, only one makes it.
-  // US night pause (a setting; default 10 pm–6 am Central): nothing changes, not even with Step.
+  // US night pause (a setting; default 10 pm–6 am in the area's local time): nothing changes, not even with Step.
   if (isNight(sim)) return null;
   if (!opts.force && !(await simApi.claim(sim.id))) return null;
   // Dated gigs whose time is over and nobody took expire first, as real ones do.
