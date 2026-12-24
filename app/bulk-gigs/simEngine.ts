@@ -114,11 +114,17 @@ const shuffle = <T,>(xs: T[]) => { for (let i = xs.length - 1; i > 0; i--) { con
 export async function removeGigs(sim: Simulation, live: SimGig[], n: number): Promise<number> {
   const pick = shuffle(live.filter(takeable)).slice(0, n);
   if (!pick.length) return 0;
-  const hostIds = [...new Set(pick.map((g) => g.hostId))];
-  const r = await post<{ deleted: { id: string }[]; skipped: { id: string; reason: string }[] }>("/api/admin/bulk-gigs/host-gigs", { action: "delete", hostIds, gigIds: pick.map((g) => g.id) });
-  const gone = [...r.deleted.map((d) => d.id), ...r.skipped.filter((s) => s.reason === "Already deleted").map((s) => s.id)];
-  if (gone.length) await simApi.removeGigs(sim.id, gone);
-  return r.deleted.length;
+  // In batches of 100: the host-gigs route takes at most 500 gigs and has 60 s.
+  let deleted = 0;
+  for (let i = 0; i < pick.length; i += 100) {
+    const batch = pick.slice(i, i + 100);
+    const hostIds = [...new Set(batch.map((g) => g.hostId))];
+    const r = await post<{ deleted: { id: string }[]; skipped: { id: string; reason: string }[] }>("/api/admin/bulk-gigs/host-gigs", { action: "delete", hostIds, gigIds: batch.map((g) => g.id) });
+    const gone = [...r.deleted.map((d) => d.id), ...r.skipped.filter((s) => s.reason === "Already deleted").map((s) => s.id)];
+    if (gone.length) await simApi.removeGigs(sim.id, gone);
+    deleted += r.deleted.length;
+  }
+  return deleted;
 }
 
 // ── Adding ───────────────────────────────────────────────────────────────────
