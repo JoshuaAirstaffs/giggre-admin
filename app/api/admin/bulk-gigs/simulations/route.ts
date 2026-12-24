@@ -49,6 +49,13 @@ export interface SimSettings {
   /** Gigs that go / come per step (default 2 / 2; bigger only if the interval would end first). */
   stepGo: number;
   stepCome: number;
+  /**
+   * Night pause (US simulations): no gigs change from nightStart to nightEnd
+   * o'clock, US Central time. Unset = on for US (22 → 6), off elsewhere.
+   */
+  nightPause?: boolean;
+  nightStart?: number;
+  nightEnd?: number;
 }
 
 /** This interval's numbers and how far the steps got. */
@@ -158,6 +165,9 @@ function cleanSettings(v: any, base?: SimSettings): SimSettings {
     stepMin: num(v.stepMin, 1, 60, b.stepMin),
     stepGo: num(v.stepGo, 0, 500, b.stepGo),
     stepCome: num(v.stepCome, 0, 500, b.stepCome),
+    ...(typeof v.nightPause === "boolean" ? { nightPause: v.nightPause } : b.nightPause != null ? { nightPause: b.nightPause } : {}),
+    nightStart: num(v.nightStart, 0, 23, b.nightStart ?? 22),
+    nightEnd: num(v.nightEnd, 0, 23, b.nightEnd ?? 6),
   };
 }
 
@@ -261,7 +271,14 @@ export async function POST(req: NextRequest) {
       }
       if (p.hostIds !== undefined) upd.hostIds = ids(p.hostIds).slice(0, 300);
       // New settings: a new interval starts at the next step, with the new numbers.
-      if (p.settings !== undefined) { upd.settings = cleanSettings(p.settings, toSim(cur.id, cur.data()!).settings); upd.cycle = null; }
+      // (Only the night pause changed: the interval and its numbers stay.)
+      if (p.settings !== undefined) {
+        const before = toSim(cur.id, cur.data()!).settings;
+        const after = cleanSettings(p.settings, before);
+        upd.settings = after;
+        const strip = ({ nightPause, nightStart, nightEnd, ...rest }: SimSettings) => JSON.stringify(rest);
+        if (strip(after) !== strip(before)) upd.cycle = null;
+      }
       if (p.cycle !== undefined) upd.cycle = cleanCycle(p.cycle);
       if (typeof p.running === "boolean") upd.running = p.running;
       if (p.tick === true) upd.lastTickAt = FieldValue.serverTimestamp();

@@ -15,7 +15,7 @@ import { toast } from "@/components/ui/Toaster";
 import { ConfirmDialog } from "@/components/ui/Modal";
 import { GEN_COUNTRIES } from "@/lib/genAreas";
 import { addGigs, isLive, prepare, readyCount, removeGigs, simApi, simWeather, simZone, tick, type RunnerInfo, type SimGig, type Simulation } from "./simEngine";
-import { isDue, nextStepAt } from "./simTiming";
+import { hourLabel, isDue, isNight, nextStepAt, nightOf, NIGHT_END_H, NIGHT_START_H, zoneLabel } from "./simTiming";
 import { inPolygon, payText, useMapArea, whenText } from "./mapArea";
 import { Flag } from "./flags";
 import HireCards from "./HireCards";
@@ -377,7 +377,7 @@ export default function SimCards() {
                     <div className="sc-body">
                       {editing.has(s.id) && <input className="sc-num" style={{ width: "100%", fontWeight: 600 }} defaultValue={s.name} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== s.name) simApi.update(s.id, { name: v }).then(putSim).catch((er) => toast.error("Couldn't rename", er.message)); }} />}
                       <span>{GEN_COUNTRIES[s.country]} · <b style={{ color: "var(--text-primary)" }}>{count ?? "…"}</b> / {s.settings.target} gigs{taken ? ` · ${taken} with applicants` : ""}</span>
-                      <span>{s.running ? <>Running · next step {next == null ? "soon" : next > 60 ? `in ${Math.round(next / 60)} min` : `in ${next}s`}</> : "Paused"} · last {s.lastChange ?? "—"} {ago(s.lastTickAt)}</span>
+                      <span>{s.running && isNight(s) ? <>Night pause · resumes {hourLabel(nightOf(s)!.end)} {zoneLabel(s.area)}</> : s.running ? <>Running · next step {next == null ? "soon" : next > 60 ? `in ${Math.round(next / 60)} min` : `in ${next}s`}</> : "Paused"} · last {s.lastChange ?? "—"} {ago(s.lastTickAt)}</span>
                       {cyc && cycleLeft != null && cycleLeft > 0 && (
                         <span title="This interval's numbers, done a few gigs per step">This interval: <b style={{ color: "var(--text-primary)" }}>−{cyc.gone}</b> of {cyc.go} · <b style={{ color: "var(--text-primary)" }}>+{cyc.came}</b> of {cyc.come} · new numbers in {dur(cycleLeft)}</span>
                       )}
@@ -387,7 +387,7 @@ export default function SimCards() {
                         ? <span><Loader2 size={11} className="wb-spin" /> Getting the next change ready…</span>
                         : readyCount(s) > 0 && <span style={{ color: "var(--green, #16a34a)" }}>Next change ready ({readyCount(s)} spots)</span>)}
                       <div className="sc-row">
-                        <button type="button" className="sc-btn" disabled={!!b} title="Make one change now" onClick={() => step(s, true).then((c) => toast.info(`"${s.name}": ${c}`)).catch((e) => toast.error("Couldn't change", e.message))}><FastForward size={12} /> Step</button>
+                        <button type="button" className="sc-btn" disabled={!!b || isNight(s)} title={isNight(s) ? `Night pause: no changes until ${hourLabel(nightOf(s)!.end)} ${zoneLabel(s.area)} (local time there)` : "Make one change now"} onClick={() => step(s, true).then((c) => toast.info(`"${s.name}": ${c}`)).catch((e) => toast.error("Couldn't change", e.message))}><FastForward size={12} /> Step</button>
                         <button type="button" className={`sc-btn${editing.has(s.id) ? " blue" : ""}`} title="This simulation's settings" onClick={() => toggleEdit(s.id)}><Settings2 size={12} /> Settings</button>
                         <button type="button" className="sc-btn" disabled={!!b} title="Delete the simulation and its gigs" onClick={() => setConfirmDel(s)}><Trash2 size={12} /></button>
                         <button type="button" className="sc-btn" title="Close it" onClick={() => open(s)}><X size={12} /></button>
@@ -417,6 +417,23 @@ export default function SimCards() {
                             −<input className="sc-num" type="number" min={0} defaultValue={s.settings.stepGo} onBlur={(e) => saveSettings(s, { stepGo: Number(e.target.value) })} />
                             +<input className="sc-num" type="number" min={0} defaultValue={s.settings.stepCome} onBlur={(e) => saveSettings(s, { stepCome: Number(e.target.value) })} />
                           </div>
+                          {s.country === "US" && (
+                            <div className="sc-row" title="Every night, no gigs go, come or expire between these hours, in the area's own local time. Resumes by itself.">
+                              <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                <input type="checkbox" checked={s.settings.nightPause !== false} onChange={(e) => saveSettings(s, { nightPause: e.target.checked })} /> Night pause
+                              </label>
+                              {s.settings.nightPause !== false && <>
+                                <select className="sc-num" style={{ width: 68 }} value={s.settings.nightStart ?? NIGHT_START_H} onChange={(e) => saveSettings(s, { nightStart: Number(e.target.value) })}>
+                                  {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+                                </select>
+                                to
+                                <select className="sc-num" style={{ width: 68 }} value={s.settings.nightEnd ?? NIGHT_END_H} onChange={(e) => saveSettings(s, { nightEnd: Number(e.target.value) })}>
+                                  {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+                                </select>
+                                {zoneLabel(s.area)} (local)
+                              </>}
+                            </div>
+                          )}
                           <div className="sc-row">
                             <button type="button" className="sc-btn" disabled={!!b} onClick={() => more(s, 5)}><Plus size={12} /> 5 gigs</button>
                             <button type="button" className="sc-btn" disabled={!!b} onClick={() => fewer(s, 5)}><Minus size={12} /> 5 gigs</button>

@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { APIProvider, AdvancedMarker, ColorScheme, InfoWindow, Map, useMap } from "@vis.gl/react-google-maps";
-import { Check, Circle as CircleIcon, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
+import { Check, Circle as CircleIcon, Lock, MousePointerClick, Pentagon, Trash2, Undo2, X } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
 import { GIG_AREA_COLOR, HIRE_AREA_COLOR, HIRE_COLOR, PIN_LOOK, areaCenter, areaColorOf, hireLook, hireState, hireSvg, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, polygonKm2, recommendedHirePosts, useMapArea, workerSvg, type CircleDraft, type DrawMode, type HirePin, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
@@ -37,6 +37,18 @@ function FocusView({ pin }: { pin: MapPin | null }) {
     const cover = panelCover();
     if (cover) map.panBy(cover / 2, 0);
   }, [map, pin?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
+/** Shows a whole area (a simulation or Post to Hire card just opened). */
+function FitArea({ fit }: { fit: { area: LatLng[]; n: number } | null }) {
+  const map = useMap();
+  useEffect(() => {
+    if (!map || !fit || fit.area.length < 3) return;
+    const b = new google.maps.LatLngBounds();
+    for (const p of fit.area) b.extend(p);
+    map.fitBounds(b, { top: 40, bottom: 40, left: 40, right: 40 + panelCover() });
+  }, [map, fit?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
 
@@ -236,6 +248,13 @@ export default function BulkMap() {
   const [draft, setDraft] = useState<LatLng[]>([]);
   const [mode, setMode] = useState<DrawMode>("circle");
   const [circle, setCircle] = useState<CircleDraft | null>(null);
+  const [locked, setLocked] = useState(false);
+  // Opening a simulation or Post to Hire card brings its area (and pins) into view, wherever the map is.
+  const [fit, setFit] = useState<{ area: LatLng[]; n: number } | null>(null);
+  const openCard = ctx?.activeSimId ?? ctx?.hireCardOpen ?? null;
+  useEffect(() => {
+    if (openCard && ctx?.area && ctx.area.length >= 3) setFit((f) => ({ area: ctx.area!, n: (f?.n ?? 0) + 1 }));
+  }, [openCard]); // eslint-disable-line react-hooks/exhaustive-deps
   // Online app users (read-only, off by default).
   const [showUsers, setShowUsers] = useState(false);
   const online = useOnlineUsers(showUsers);
@@ -301,10 +320,17 @@ export default function BulkMap() {
     for (const p of pins) c[p.state] = (c[p.state] ?? 0) + 1;
     return c;
   }, [pins]);
+  // A finished new area is locked (no new circle / drawing) until it's posted:
+  // saved as a gig simulation or a Post to Hire card. Clear lets go of it.
+  const near = (a: LatLng[], b: LatLng[]) => a.length === b.length && a.every((p, i) => Math.abs(p.lat - b[i].lat) < 1e-6 && Math.abs(p.lng - b[i].lng) < 1e-6);
+  const areaNowLock = ctx?.area ?? null;
+  const areaPosted = !!areaNowLock && savedAreas.some((s) => near(s.area, areaNowLock));
+  const lockOn = locked && !!areaNowLock && !areaPosted && !ctx?.activeSimId && !ctx?.hireCardOpen;
+  useEffect(() => { if (locked && (!areaNowLock || areaPosted || ctx?.activeSimId || ctx?.hireCardOpen)) setLocked(false); }, [locked, areaNowLock, areaPosted, ctx?.activeSimId, ctx?.hireCardOpen]);
   if (!ctx) return null;
   const { country, setCountry, area, setArea } = ctx;
 
-  const startDraw = (m: DrawMode) => { setMode(m); setDraft([]); setCircle(null); setDrawing(true); };
+  const startDraw = (m: DrawMode) => { if (lockOn) return; setMode(m); setDraft([]); setCircle(null); setDrawing(true); };
   // The country comes from where the area is drawn (no separate country choice).
   const [outside, setOutside] = useState(false);
   const [jump, setJump] = useState<{ country: GenCountry; n: number }>({ country: "PH", n: 0 });
@@ -317,6 +343,7 @@ export default function BulkMap() {
     setOutside(false);
     if (c !== ctx?.country) ctx?.setCountry(c);
     setArea(a);
+    setLocked(true);
   };
   const finish = () => { if (draft.length >= 3) placeArea(draft); setDrawing(false); setDraft([]); };
   const cancel = () => { setDrawing(false); setDraft([]); setCircle(null); };
@@ -371,10 +398,11 @@ export default function BulkMap() {
         ) : (
           <>
             <div className="bm-row">
-              <button type="button" className="bm-btn primary" onClick={() => startDraw("circle")}><CircleIcon size={13} /> Circle</button>
-              <button type="button" className="bm-btn primary" onClick={() => startDraw("corners")}><Pentagon size={13} /> Draw</button>
+              <button type="button" className="bm-btn primary" disabled={lockOn} title={lockOn ? "Post this area first (or Clear it)" : undefined} onClick={() => startDraw("circle")}><CircleIcon size={13} /> Circle</button>
+              <button type="button" className="bm-btn primary" disabled={lockOn} title={lockOn ? "Post this area first (or Clear it)" : undefined} onClick={() => startDraw("corners")}><Pentagon size={13} /> Draw</button>
               {area && <button type="button" className="bm-btn" onClick={() => setArea(null)}><Trash2 size={13} /> Clear</button>}
             </div>
+            {lockOn && <p className="bm-note" style={{ color: "var(--amber, #d97706)" }}><Lock size={12} style={{ verticalAlign: -2 }} /> Area locked until it's posted. To start over, <b>Clear</b> it.</p>}
             <p className="bm-note">
               {area
                 ? hireMode ? <>Post to Hire posts go only inside the blue area (~{polygonKm2(area) < 10 ? polygonKm2(area).toFixed(1) : Math.round(polygonKm2(area)).toLocaleString()} km²), where people are. Recommended: <b>~{recommendedHirePosts(polygonKm2(area)).toLocaleString()} workers</b>. To change it, make a new circle or drawing.</>
@@ -481,6 +509,7 @@ export default function BulkMap() {
           >
             <CountryView jump={jump} />
             <FocusView pin={pins.find((p) => p.id === ctx.focus) ?? null} />
+            <FitArea fit={fit} />
             <SimAreasLayer areas={savedAreas} skip={[ctx.activeSimId, ctx.hireCardOpen]} drawing={drawing} onPick={pickArea} />
             <AreaLayer drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} color={areaColor} />
             {online.users.map((u) => (
@@ -520,7 +549,7 @@ export default function BulkMap() {
         </APIProvider>
       ) : (
         // No Google key (local testing): OpenStreetMap instead, same tools.
-        <OsmMap view={VIEW[jump.country]} jump={jump.n} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={shownPins} moving={ctx.moving} onMoved={(p) => ctx.moving && ctx.setMoving({ ...ctx.moving, ...p })} moveColor={MOVE_COLOR} simAreas={savedAreas} skipAreas={[ctx.activeSimId, ctx.hireCardOpen]} onPickArea={pickArea} areaColor={areaColor} users={online.users} userColor={USER_COLOR} hirePins={hirePins} onPickHire={(id) => ctx?.setOpenHirePost(id)} focus={ctx.focus} onPick={(id) => { const p = pins.find((x) => x.id === id); if (p) pickPin(p); }} />
+        <OsmMap view={VIEW[jump.country]} jump={jump.n} fit={fit} drawing={drawing} mode={mode} draft={draft} onAddPoint={addPoint} circle={circle} onCircle={onCircle} area={area} setArea={setArea} pins={shownPins} moving={ctx.moving} onMoved={(p) => ctx.moving && ctx.setMoving({ ...ctx.moving, ...p })} moveColor={MOVE_COLOR} simAreas={savedAreas} skipAreas={[ctx.activeSimId, ctx.hireCardOpen]} onPickArea={pickArea} areaColor={areaColor} users={online.users} userColor={USER_COLOR} hirePins={hirePins} onPickHire={(id) => ctx?.setOpenHirePost(id)} focus={ctx.focus} onPick={(id) => { const p = pins.find((x) => x.id === id); if (p) pickPin(p); }} />
       )}
 
       {slot ? createPortal(tools, slot) : tools}
