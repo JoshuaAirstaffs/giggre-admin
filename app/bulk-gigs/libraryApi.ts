@@ -35,6 +35,10 @@ export const libraryApi = {
   },
   /** The gig's own copy of a library photo, in the host's folder. */
   use: (id: string, hostId: string) => call<{ url: string; path: string }>({ action: "use", id, hostId }),
+  /** Open simulation gigs that were posted without a photo. */
+  postedWithout: () => call<{ gigIds: string[] }>({ action: "postedWithout" }).then((r) => r.gigIds),
+  /** Gives one of those a photo from the library (made new while the skill's library is small). */
+  attach: (gigId: string) => call<{ ok: boolean; made?: boolean; skipped?: boolean; error?: string }>({ action: "attach", gigId }),
   remove: (id: string) => call<{ ok: true }>({ action: "delete", id }),
   upload: async (skill: string, photo: Blob): Promise<LibraryItem> => {
     const token = await auth.currentUser?.getIdToken();

@@ -19,6 +19,9 @@
 //                                                        → { item: { id, url } | null, made: boolean }
 //   POST JSON { action: "use", id, hostId }              → { url, path } (copy for one gig)
 //   POST JSON { action: "delete", id }                   → { ok } (gigs keep their copies)
+//   POST JSON { action: "postedWithout" }                → { gigIds } open simulation gigs posted without a photo
+//   POST JSON { action: "attach", gigId }                → { ok, made?, skipped? } gives one of those a library photo
+//                                                          (only while it has none and nobody applied / was hired)
 //   POST ?action=upload&skill=…  body: image bytes        → { item }
 //
 // Admin (bulk-gigs permission) or the simulation runner (System).
@@ -122,23 +125,25 @@ async function claim(id: string, city: string, allowRepeat: boolean): Promise<bo
 
 const shuffle = <T,>(a: T[]) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
-async function pick(body: any, by: string) {
+type Picked = { item: { id: string; url: string } | null; made: boolean; error?: string };
+
+async function pickItem(body: any, by: string): Promise<Picked> {
   const skill = clip(body?.skill, 80);
   const title = clip(body?.title, 200);
   const description = clip(body?.description, 600);
   const city = cityKey(body?.city);
   const mayMake = body?.generate !== false;
-  if (!skill) return NextResponse.json({ error: "No skill." }, { status: 400 });
+  if (!skill) return { item: null, made: false, error: "No skill." };
   const snap = await adminDb.collection(COL).where("skillKey", "==", skillKey(skill)).get();
   const all = snap.docs.map((d) => toItem(d.id, d.data()));
   const unusedHere = shuffle(all.filter((x) => !city || !x.cities.includes(city)));
 
-  const make = async () => {
+  const make = async (): Promise<Picked> => {
     const item = await saveItem(skill, await makeImage(skill, title, description), "ai", { title, cities: city ? [city] : [], by });
-    return NextResponse.json({ item: { id: item.id, url: item.url }, made: true });
+    return { item: { id: item.id, url: item.url }, made: true };
   };
-  const reuse = async (list: LibraryItem[], allowRepeat: boolean) => {
-    for (const x of list) if (await claim(x.id, city, allowRepeat)) return NextResponse.json({ item: { id: x.id, url: x.url }, made: false });
+  const reuse = async (list: LibraryItem[], allowRepeat: boolean): Promise<Picked | null> => {
+    for (const x of list) if (await claim(x.id, city, allowRepeat)) return { item: { id: x.id, url: x.url }, made: false };
     return null;
   };
 
@@ -146,35 +151,72 @@ async function pick(body: any, by: string) {
   if (all.length < MIN_IMAGES && mayMake) {
     try { return await make(); } catch (e: any) {
       // Can't make one now: a library photo still does, if there's one free here.
-      const r = await reuse(unusedHere, false);
-      if (r) return r;
-      return NextResponse.json({ item: null, made: false, error: String(e?.message ?? e) });
+      return (await reuse(unusedHere, false)) ?? { item: null, made: false, error: String(e?.message ?? e) };
     }
   }
   const r = await reuse(unusedHere, false);
   if (r) return r;
   // Every photo already used in this city: a new one (up to MAX_IMAGES), else a repeat.
   if (all.length < MAX_IMAGES && mayMake) {
-    try { return await make(); } catch (e: any) { if (!all.length) return NextResponse.json({ item: null, made: false, error: String(e?.message ?? e) }); }
+    try { return await make(); } catch (e: any) { if (!all.length) return { item: null, made: false, error: String(e?.message ?? e) }; }
   }
-  const repeat = await reuse([...all].sort((a, b) => a.uses - b.uses).slice(0, 10), true);
-  return repeat ?? NextResponse.json({ item: null, made: false });
+  return (await reuse([...all].sort((a, b) => a.uses - b.uses).slice(0, 10), true)) ?? { item: null, made: false };
 }
 
 /** Copies a library photo into the host's gig_images folder for one gig. */
-async function use(body: any) {
-  const id = String(body?.id ?? ""), hostId = String(body?.hostId ?? "");
-  if (!ID_RE.test(id) || !ID_RE.test(hostId)) return NextResponse.json({ error: "Missing photo or host." }, { status: 400 });
+async function copyFor(id: string, hostId: string): Promise<{ url: string; path: string }> {
+  if (!ID_RE.test(id) || !ID_RE.test(hostId)) throw new Error("Missing photo or host.");
   const d = (await adminDb.collection(COL).doc(id).get()).data();
-  if (!d?.path) return NextResponse.json({ error: "That library photo is gone." }, { status: 404 });
+  if (!d?.path) throw new Error("That library photo is gone.");
   const bucket = adminStorage.bucket();
   // "bulk_" so the photo route can delete it if the gig then can't be created.
   const path = `gig_images/${hostId}/bulk_lib_${Date.now()}_${randomUUID().slice(0, 8)}.jpg`;
   const token = randomUUID();
   await bucket.file(d.path).copy(bucket.file(path));
   await bucket.file(path).setMetadata({ contentType: "image/jpeg", metadata: { firebaseStorageDownloadTokens: token, fromLibrary: id } });
-  const url = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
-  return NextResponse.json({ url, path });
+  return { url: `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`, path };
+}
+
+/** A posted gig may get a library photo afterwards only while nobody applied or was hired, and it has none. */
+const needsPhoto = (g: any) =>
+  g && g.status === "open" && !(Array.isArray(g.images) && g.images.length) &&
+  !(Array.isArray(g.applicants) && g.applicants.length) && Number(g.filledSlotCount ?? 0) === 0;
+
+/** Open gigs of the gig simulations that were posted without a photo. */
+async function postedWithout(): Promise<string[]> {
+  const sims = await adminDb.collection("gig_simulations").select("gigIds").get();
+  const ids = [...new Set(sims.docs.flatMap((d) => (Array.isArray(d.data().gigIds) ? d.data().gigIds : [])).filter((x: unknown) => typeof x === "string" && ID_RE.test(x)))] as string[];
+  const out: string[] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const snaps = await adminDb.getAll(...ids.slice(i, i + 100).map((id) => adminDb.doc(`open_gigs/${id}`)));
+    for (const s of snaps) if (needsPhoto(s.data())) out.push(s.id);
+  }
+  return out;
+}
+
+/** Gives one already-posted simulation gig a photo from the library (same rules as new gigs). */
+async function attach(gigId: string, by: string) {
+  if (!ID_RE.test(gigId)) return { ok: false, error: "Missing gig." };
+  const ref = adminDb.doc(`open_gigs/${gigId}`);
+  const g = (await ref.get()).data();
+  if (!needsPhoto(g)) return { ok: false, skipped: true };
+  const inSim = await adminDb.collection("gig_simulations").where("gigIds", "array-contains", gigId).limit(1).get();
+  if (inSim.empty) return { ok: false, error: "Not a gig simulation gig." };
+  const p = g!.place ?? {};
+  const city = [p.city, p.province ?? p.region, p.countryCode].filter(Boolean).join(", ");
+  const skill = String((Array.isArray(g!.requiredSkills) ? g!.requiredSkills[0] : "") ?? "");
+  const picked = await pickItem({ skill, title: g!.title, description: g!.description, city }, by);
+  if (!picked.item) return { ok: false, error: picked.error ?? "No photo in the library for this skill yet." };
+  const copy = await copyFor(picked.item.id, String(g!.hostId ?? ""));
+  // Only if it still has none and nobody applied meanwhile.
+  const done = await adminDb.runTransaction(async (tx) => {
+    const cur = (await tx.get(ref)).data();
+    if (!needsPhoto(cur)) return false;
+    tx.update(ref, { images: [copy.url], updatedAt: FieldValue.serverTimestamp() });
+    return true;
+  });
+  if (!done) { await adminStorage.bucket().file(copy.path).delete({ ignoreNotFound: true }); return { ok: false, skipped: true }; }
+  return { ok: true, made: picked.made, url: copy.url };
 }
 
 export async function POST(req: NextRequest) {
@@ -216,8 +258,16 @@ export async function POST(req: NextRequest) {
         const items = snap.docs.map((d) => toItem(d.id, d.data())).sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
         return NextResponse.json({ items });
       }
-      case "pick": return await pick(body, by);
-      case "use": return await use(body);
+      case "pick": return NextResponse.json(await pickItem(body, by));
+      case "use": return NextResponse.json(await copyFor(String(body?.id ?? ""), String(body?.hostId ?? "")));
+      case "postedWithout": {
+        if (by === "system") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        return NextResponse.json({ gigIds: await postedWithout() });
+      }
+      case "attach": {
+        if (by === "system") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        return NextResponse.json(await attach(String(body?.gigId ?? ""), by));
+      }
       case "delete": {
         if (by === "system") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
         const id = String(body?.id ?? "");

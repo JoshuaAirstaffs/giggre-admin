@@ -21,10 +21,39 @@ export default function ImageLibrary({ open, onClose }: { open: boolean; onClose
   const [busy, setBusy] = useState("");
   const [find, setFind] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  // Simulation gigs posted before the library existed (no photo yet).
+  const [without, setWithout] = useState<string[] | null>(null);
+  const [fill, setFill] = useState("");
+  const stopFill = useRef(false);
+  const loadWithout = () => libraryApi.postedWithout().then(setWithout).catch(() => setWithout(null));
+  const fillPosted = async () => {
+    const ids = [...(without ?? [])];
+    if (!ids.length) return;
+    stopFill.current = false;
+    let done = 0, ok = 0, made = 0, failed = 0, lastError = "";
+    const total = ids.length;
+    const label = () => setFill(`Adding photos ${done}/${total}… (${made} new, ${ok - made} from the library)`);
+    label();
+    await Promise.all(Array.from({ length: Math.min(3, ids.length) }, async () => {
+      while (ids.length && !stopFill.current) {
+        const id = ids.shift()!;
+        try {
+          const r = await libraryApi.attach(id);
+          if (r.ok) { ok++; if (r.made) made++; }
+          else if (!r.skipped) { failed++; lastError = r.error ?? ""; }
+        } catch (e: any) { failed++; lastError = String(e?.message ?? e); }
+        finally { done++; label(); }
+      }
+    }));
+    setFill("");
+    toast.success(`${ok} posted gig${ok === 1 ? "" : "s"} got a photo`, made ? `${made} new photos were made and saved in the library.` : undefined);
+    if (failed) toast.warning(`${failed} without a photo`, lastError);
+    loadWithout(); loadSkills(); if (skill) loadItems(skill);
+  };
 
   const loadSkills = () => libraryApi.list().then((r) => { setSkills(r.skills); setLimits({ min: r.min, max: r.max }); }).catch((e) => toast.error("Couldn't load the image library", e.message));
   const loadItems = (s: string) => { setItems(null); libraryApi.items(s).then(setItems).catch((e) => { toast.error("Couldn't load the photos", e.message); setItems([]); }); };
-  useEffect(() => { if (open) loadSkills(); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) { loadSkills(); loadWithout(); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (open && skill) loadItems(skill); }, [open, skill]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const upload = async (files: File[]) => {
@@ -70,6 +99,13 @@ export default function ImageLibrary({ open, onClose }: { open: boolean; onClose
       <p className="il-note" style={{ marginTop: 0 }}>
         Generated gigs and gig simulations take their photo from here. While a skill has under {limits.min} photos, new ones are made with AI and saved here; after that a photo not used yet in the gig's city is picked (new ones only when all were used there, up to {limits.max}). A photo repeats only in different cities.
       </p>
+      <div className="il-head" style={{ padding: "8px 10px", border: "1px solid var(--border)", borderRadius: 10 }}>
+        <span>Gig simulation gigs posted without a photo: <b>{without == null ? "…" : without.length}</b></span>
+        {fill ? <><span className="il-note"><Loader2 size={12} className="wb-spin" /> {fill}</span><button type="button" className="bm-btn" onClick={() => { stopFill.current = true; }}>Stop</button></>
+          : <button type="button" className="bm-btn primary" disabled={!without?.length} onClick={fillPosted} title="Each gets a photo from the image library of its skill (same rules as new gigs). Gigs someone applied to or was hired for are left as they are.">
+              <Images size={13} /> Add photos from library
+            </button>}
+      </div>
       <div className="il">
         <div className="il-side">
           <input className="wb-sort" placeholder="Find a skill (GSIN)…" value={find} onChange={(e) => setFind(e.target.value)} />
