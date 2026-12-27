@@ -112,7 +112,11 @@ async function makeImage(skill: string, title: string, description: string): Pro
     `Job: ${title}.`,
     description && `Details: ${description}`,
     skill && `Kind of work: ${skill}.`,
-    "Show the work being done or the place/things involved, like a real phone photo taken on the job.",
+    // The gig is still looking for a worker, so the photo shows the problem
+    // as the host sees it: the dirty car, the broken sink, the overgrown yard.
+    "Show the problem BEFORE any work starts, as the host would photograph it while looking for someone to hire: e.g. a dirty, dusty car (not being washed), a broken or leaking sink (not being repaired), an overgrown lawn, a messy room, a pile of boxes to move.",
+    "NO people at all: no workers, no hands, no one cleaning, fixing or holding tools. No work in progress and no finished result.",
+    "Like a real, slightly casual phone photo taken by the owner at the place.",
     "No text, no captions, no logos, no watermarks, no brand names. Square framing.",
   ].filter(Boolean).join("\n");
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
