@@ -180,27 +180,34 @@ export async function POST(req: NextRequest) {
         name: String(own?.long_name ?? name),
       });
     }
-    // Map search box: any place (city, barangay, street, landmark) in the country.
+    // Map search box: any place (city, barangay, street, landmark) in the
+    // Philippines or the US, the selected country's matches first. With a
+    // country filter Google answers "the whole country" when nothing matches,
+    // so country-only answers are dropped.
     if (typeof body?.search === "string") {
-      const country = body.country === "US" ? "US" : "PH";
+      const first = body.country === "US" ? "US" : "PH";
       const q = body.search.trim().slice(0, 120);
       if (!q) return NextResponse.json({ ok: true, results: [] });
-      const url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(q)}&components=country:${country}&language=en&key=${encodeURIComponent(key)}`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-      const data = await res.json().catch(() => null);
-      if (data?.status && data.status !== "OK" && data.status !== "ZERO_RESULTS") {
-        return NextResponse.json({ error: `Map search failed (${data.status}).` }, { status: 502 });
-      }
-      const results = (Array.isArray(data?.results) ? data.results : []).slice(0, 5).map((r: any) => {
-        const box = r?.geometry?.viewport ?? r?.geometry?.bounds;
-        const loc = r?.geometry?.location;
-        return {
-          label: String(r?.formatted_address ?? q),
-          lat: Number(loc?.lat), lng: Number(loc?.lng),
-          bounds: box ? { south: box.southwest.lat, west: box.southwest.lng, north: box.northeast.lat, east: box.northeast.lng } : null,
-        };
-      }).filter((r: any) => Number.isFinite(r.lat) && Number.isFinite(r.lng));
-      return NextResponse.json({ ok: true, results });
+      const lookup = async (country: "PH" | "US") => {
+        const url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(q)}&components=country:${country}&language=en&key=${encodeURIComponent(key)}`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+        const data = await res.json().catch(() => null);
+        if (data?.status && data.status !== "OK" && data.status !== "ZERO_RESULTS") throw new Error(`Map search failed (${data.status}).`);
+        return (Array.isArray(data?.results) ? data.results : [])
+          .filter((r: any) => !(r?.types ?? []).includes("country"))
+          .map((r: any) => {
+            const box = r?.geometry?.viewport ?? r?.geometry?.bounds;
+            const loc = r?.geometry?.location;
+            return {
+              label: String(r?.formatted_address ?? q),
+              lat: Number(loc?.lat), lng: Number(loc?.lng),
+              bounds: box ? { south: box.southwest.lat, west: box.southwest.lng, north: box.northeast.lat, east: box.northeast.lng } : null,
+            };
+          })
+          .filter((r: any) => Number.isFinite(r.lat) && Number.isFinite(r.lng));
+      };
+      const [a, b] = await Promise.all([lookup(first), lookup(first === "PH" ? "US" : "PH")]);
+      return NextResponse.json({ ok: true, results: [...a, ...b].slice(0, 6) });
     }
     if (Array.isArray(body?.points)) {
       const points = (body.points as any[]).slice(0, MAX_POINTS).map((c) => ({ lat: Number(c?.lat), lng: Number(c?.lng) }));

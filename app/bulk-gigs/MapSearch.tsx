@@ -1,7 +1,8 @@
 "use client";
 
 // Search box on the Bulk Open Gigs map: type a place (city, barangay, street,
-// landmark) in the chosen country, pick a result, and the map goes there.
+// landmark) in the Philippines or the US and press Enter: the map goes to the
+// best match (still free to drag), and all matches are listed to pick another.
 // Google geocoding through api/admin/bulk-gigs/places; OpenStreetMap on the
 // test map (no Google key).
 
@@ -51,7 +52,8 @@ export default function MapSearch({ country, onGo }: { country: GenCountry; onGo
     return () => document.removeEventListener("mousedown", off);
   }, [results, error]);
 
-  const go = (p: Place) => { onGo(cornersOf(p)); setResults(null); setQ(p.label.split(",")[0]); };
+  const [picked, setPicked] = useState(-1);
+  const go = (p: Place, i: number) => { onGo(cornersOf(p)); setPicked(i); };
 
   const run = async () => {
     const text = q.trim();
@@ -59,9 +61,11 @@ export default function MapSearch({ country, onGo }: { country: GenCountry; onGo
     setBusy(true); setError(""); setResults(null);
     try {
       const list = await searchPlaces(text, country);
-      if (!list.length) setError(`No place found in the ${country === "PH" ? "Philippines" : "US"}.`);
-      else if (list.length === 1) go(list[0]);
-      else setResults(list);
+      if (!list.length) setError("No place found in the Philippines or the US.");
+      else {
+        go(list[0], 0);
+        if (list.length > 1) setResults(list);
+      }
     } catch (e: any) {
       setError(e?.message ?? "Search failed.");
     } finally {
@@ -87,7 +91,7 @@ export default function MapSearch({ country, onGo }: { country: GenCountry; onGo
       <Search size={13} className="ic" />
       <input
         value={q}
-        placeholder={`Search a place in the ${country === "PH" ? "Philippines" : "US"}…`}
+        placeholder="Search a place, press Enter…"
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter") run(); if (e.key === "Escape") { setResults(null); setError(""); } }}
       />
@@ -96,8 +100,9 @@ export default function MapSearch({ country, onGo }: { country: GenCountry; onGo
       {(results || error) && (
         <div className="bm-search-list">
           {error && <div className="err">{error}</div>}
+          {results && <div style={{ padding: "4px 8px 2px", fontSize: 11, color: "var(--text-secondary)" }}>Matches (click to go to another)</div>}
           {results?.map((p, i) => (
-            <button key={i} type="button" onClick={() => go(p)}><MapPin size={13} style={{ flexShrink: 0, marginTop: 2, color: "var(--blue)" }} />{p.label}</button>
+            <button key={i} type="button" onClick={() => go(p, i)} style={i === picked ? { background: "var(--bg-elevated)", fontWeight: 600 } : undefined}><MapPin size={13} style={{ flexShrink: 0, marginTop: 2, color: "var(--blue)" }} />{p.label}</button>
           ))}
         </div>
       )}
