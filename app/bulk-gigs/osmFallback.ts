@@ -56,6 +56,15 @@ export async function osmSearchIn(q: string, b: { south: number; west: number; n
   return (Array.isArray(list) ? list : []).map((x: any) => ({ lat: Number(x.lat), lng: Number(x.lon) })).filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
 }
 
+/** Map search box on the test map (no Google key): up to 5 places in the country. */
+export async function osmSearchPlaces(q: string, country: GenCountry): Promise<{ label: string; lat: number; lng: number; bounds: { south: number; west: number; north: number; east: number } | null }[]> {
+  const list = await nominatim("search", { q, countrycodes: country.toLowerCase(), limit: "5" });
+  return (Array.isArray(list) ? list : []).map((x: any) => {
+    const bb = Array.isArray(x.boundingbox) ? x.boundingbox.map(Number) : null;
+    return { label: String(x.display_name ?? q), lat: Number(x.lat), lng: Number(x.lon), bounds: bb ? { south: bb[0], north: bb[1], west: bb[2], east: bb[3] } : null };
+  }).filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+}
+
 /** A province's / state's bounding box. */
 export async function osmAreaBounds(country: GenCountry, name: string) {
   const list = await nominatim("search", { q: name, countrycodes: country.toLowerCase(), limit: "1" });
