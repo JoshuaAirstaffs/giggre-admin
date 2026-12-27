@@ -14,6 +14,7 @@ import { GEN_COUNTRIES, type GenCountry } from "@/lib/genAreas";
 import { GIG_AREA_COLOR, HIRE_AREA_COLOR, HIRE_COLOR, PIN_LOOK, areaCenter, areaColorOf, hireLook, hireState, hireSvg, countryAt, circleToPolygon, inPolygon, panelCover, pinSvg, recommendedGigs, recommendedHosts, polygonKm2, recommendedHirePosts, useMapArea, workerSvg, type CircleDraft, type DrawMode, type HirePin, type LatLng, type MapPin, type PinState, type SimArea } from "./mapArea";
 import { distanceM } from "@/lib/genGigs";
 import OsmMap from "./OsmMap";
+import MapSearch from "./MapSearch";
 import { useOnlineUsers } from "./onlineWorkers";
 
 const USER_COLOR = "#7c3aed";
@@ -561,6 +562,8 @@ export default function BulkMap() {
 
       {/* Online gigworkers: on the map itself, always there (top middle). */}
       <div className={`bm-users${showUsers ? " on" : ""}`}>
+        {/* Search a place: the map goes there (same fit as opening a card). */}
+        <MapSearch country={countryNow} onGo={(corners) => setFit((f) => ({ area: corners, n: (f?.n ?? 0) + 1 }))} />
         <label>
           <input type="checkbox" checked={showUsers} onChange={(e) => setShowUsers(e.target.checked)} />
           <span style={{ display: "inline-flex" }} dangerouslySetInnerHTML={{ __html: workerSvg(USER_COLOR, 16) }} /> Show online gigworkers
